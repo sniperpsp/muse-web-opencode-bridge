@@ -65,6 +65,6 @@ Ler `authenticated` e `url` do status e **olhar o screenshot** antes de supor a 
 
 ## Incidente 2026-12-06 (4): compactação do OpenCode "did not match the required template" no ChatGPT
 - **Causa:** o ChatGPT devolve os títulos como `<h2><strong>Objective</strong></h2>`; `toMarkdown` virava `## **Objective**`. O validador do OpenCode compara a linha inteira com `## Objective` (lista: Objective, Requirements, Decisions, Work State, Next Move, Relevant Files, Important Context; subtítulos `### Completed/Active/Blocked`), então recusava duas vezes. Achado pelo log novo (`head`, `h2Lines`) no evento `completed`.
-- **Correção:** `toMarkdown` (`src/protocol.js`) remove `**`/`__` do texto dos títulos. Teste novo em `chatgpt/src/protocol.test.js`. Aplicado em chatgpt, deepseek e gemini (muse tem o `toMarkdown` diferente, sem esse trecho). Só o contêiner do **ChatGPT** foi reconstruído; deepseek e gemini precisam de rebuild para valer.
+- **Correção:** `toMarkdown` (`src/protocol.js`) remove `**`/`__` do texto dos títulos. Teste novo em `chatgpt/src/protocol.test.js`. Aplicado só no chatgpt (deepseek e gemini têm o mesmo trecho e podem ter o mesmo problema; não foram tocados a pedido do usuário).
 - **Log novo** no evento `completed` do ChatGPT: `tools`, `markdown`, `returnedChars`, `h2Lines`, `head` (80 caracteres).
 - A "conversa muito longa" no ChatGPT (`thread_abandoned: message_too_long`) acontece na 1ª tentativa e é tratada: a ponte abre conversa nova e reenvia (~117 mil caracteres, aceito).
