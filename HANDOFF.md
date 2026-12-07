@@ -55,3 +55,10 @@ Ler `authenticated` e `url` do status e **olhar o screenshot** antes de supor a 
 - **Correção:** `chatgpt/src/server.js` (`findComposer` e `isMuseAuthenticated`): `.filter({ visible: true }).last()` no seletor genérico. Contêiner reconstruído e `authenticated:true` confirmado.
 - **A fazer:** o mesmo padrão `.last()` existe em `muse/src/server.js` (linhas ~527 e ~602); não falhou lá, mas vale aplicar o mesmo filtro na próxima manutenção da ponte Muse.
 - Duas pontes Muse existem: a local (127.0.0.1:4317, usada pelo OpenCode desta máquina) e a do servidor thinkout-srv (`100.75.116.44:4318`, via Tailscale). O Muse local estava deslogado nesta data.
+
+## Incidente 2026-12-06 (3): ChatGPT "Message is too long" no compactar do OpenCode
+- **Sintoma:** o site mostrou "Message is too long" no composer com o prompt de compactação do OpenCode colado; antes disso a ponte dava `Escrever a mensagem no ChatGPT excedeu 15000 ms` (colar centenas de milhares de caracteres no `contenteditable` é lento) seguido de `muse_browser_reconnecting`.
+- **Causa provável:** o limite do site é por tokens, não por caracteres. `gateway/LIMITES.md` mediu 475k caracteres como o máximo (500k recusado) com texto comum; conteúdo de código/JSON tem mais tokens por caractere e estoura antes.
+- **Ajuste feito (só configuração, fora do git):** `chatgpt/.env` `MUSE_MAX_PROMPT_CHARS` 480000 → **300000**; contêiner recriado, `authenticated:true`. A ponte já corta o histórico para caber (`fitHistory`/`capMessages`) e responde `context_length_exceeded` acima do limite.
+- **Não medido:** o limite real atual do site. Se ainda recusar, reduzir mais (200000) ou implementar envio em partes/anexo `.txt` (não existe hoje).
+- **Cuidado:** não encher o composer da ponte com testes de tamanho grande (travou a página e exigiu `docker restart`).
