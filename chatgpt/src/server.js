@@ -500,7 +500,7 @@ async function findComposer(signal, retriedSite = false) {
   ].join(", ")).last();
   try { await museBrowserOperation(() => preferred.waitFor({ state: "visible", timeout: 10000 }), signal, "Localizar a caixa de mensagem"); return preferred; }
   catch (error) { if (signal?.aborted || isBrowserRecoveryError(error)) throw error; }
-  const generic = musePage.locator('textarea, [contenteditable="true"], [role="textbox"]').last();
+  const generic = musePage.locator('textarea, [contenteditable="true"], [role="textbox"]').filter({ visible: true }).last();
   try { await museBrowserOperation(() => generic.waitFor({ state: "visible", timeout: 5000 }), signal, "Localizar a caixa de mensagem"); return generic; }
   catch (error) { if (signal?.aborted || isBrowserRecoveryError(error)) throw error; }
   if (!retriedSite && await clickSiteTryAgain(signal)) {
@@ -587,7 +587,7 @@ async function isMuseAuthenticated(page = musePage, signal) {
     ].join(", ")).last();
     try { await museBrowserOperation(() => labeledComposer.waitFor({ state: "visible", timeout: 2500 }), signal, "Verificar a caixa de mensagem"); return true; }
     catch (error) { if (signal?.aborted || isBrowserRecoveryError(error)) throw error; }
-    const genericComposer = page.locator('textarea, [contenteditable="true"], [role="textbox"]').last();
+    const genericComposer = page.locator('textarea, [contenteditable="true"], [role="textbox"]').filter({ visible: true }).last();
     try { await museBrowserOperation(() => genericComposer.waitFor({ state: "visible", timeout: 2500 }), signal, "Verificar a caixa de mensagem"); return true; }
     catch (error) { if (signal?.aborted || isBrowserRecoveryError(error)) throw error; return false; }
   } catch (error) {

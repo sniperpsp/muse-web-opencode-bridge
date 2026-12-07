@@ -49,3 +49,9 @@ Ler `authenticated` e `url` do status e **olhar o screenshot** antes de supor a 
 
 ## Testes
 `node gateway/test.mjs` · `python3 -m unittest gateway.test_installer` · `npm ci && npm test` dentro de cada ponte.
+
+## Incidente 2026-12-06 (2): ChatGPT "página não pronta" estando logado
+- **Causa:** o ChatGPT passou a ter dois `contenteditable` na página (`aria-label="Ask ChatGPT"`, visível, e `"Work with ChatGPT"`, invisível). O fallback genérico usava `.last()`, que pegava o invisível, então a ponte achava que não havia caixa de mensagem (`authenticated:false`, `muse_page_not_ready`) mesmo logada.
+- **Correção:** `chatgpt/src/server.js` (`findComposer` e `isMuseAuthenticated`): `.filter({ visible: true }).last()` no seletor genérico. Contêiner reconstruído e `authenticated:true` confirmado.
+- **A fazer:** o mesmo padrão `.last()` existe em `muse/src/server.js` (linhas ~527 e ~602); não falhou lá, mas vale aplicar o mesmo filtro na próxima manutenção da ponte Muse.
+- Duas pontes Muse existem: a local (127.0.0.1:4317, usada pelo OpenCode desta máquina) e a do servidor thinkout-srv (`100.75.116.44:4318`, via Tailscale). O Muse local estava deslogado nesta data.
