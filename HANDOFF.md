@@ -74,3 +74,10 @@ Ler `authenticated` e `url` do status e **olhar o screenshot** antes de supor a 
 - Feito nesta máquina: contêiner `gemini-opencode-bridge` parado e removido (`docker compose down` em `gemini/`); provedor `gemini` retirado do `~/.config/opencode/opencode.jsonc` (backup `opencode.jsonc.bak-sem-gemini-20261207`). O volume `gemini-opencode-bridge-data` (login do Gemini) foi mantido; apague com `docker volume rm gemini-opencode-bridge-data` se não for voltar.
 - Código `gemini/` continua no repositório (não apagado). `gateway/scripts/gt-gateway` ainda cita `gemini` na cadeia padrão; o gateway não está em execução aqui (a porta 8787 é do caveman-proxy). Se for usar o gateway, tirar `gemini` da cadeia.
 - Para voltar: `cd gemini && docker compose up -d --build` e recolocar o provedor `gemini` (baseURL `http://127.0.0.1:4347/v1`) no `opencode.jsonc`.
+
+## Incidente 2026-12-07 (5): "Message is too long" no ChatGPT em modo Instant
+- **Causa:** o limite do site depende do modo. No **Instant** o botão de enviar fica desabilitado com ~215 mil caracteres ("Message is too long"); no **High** a mesma mensagem passa. A ponte devolvia 502 "não encontrei o botão de envio" em loop.
+- **Correção (`chatgpt/src/server.js`):** `ensureHighEffort()` roda antes de cada envio novo: se o botão "Select ChatGPT model" não mostra "High", abre o menu, foca o slider de esforço (`[role=slider][aria-valuemax]`), aperta `End` e fecha. Nunca derruba o envio (log `muse_effort`). Testado: Instant → High sozinho.
+- **Rede de segurança:** botão desabilitado após colar → limpa o campo, `effectiveMaxChars` cai para 70% do tamanho recusado (mín. 60 mil) e responde 503 `muse_prompt_too_large_retry` (o OpenCode repete menor). `MUSE_MAX_PROMPT_CHARS` no `.env`: 200000.
+- **Log novo:** `muse_request_shape` (papel:tamanho de cada mensagem). O prompt de sistema do OpenCode sozinho tem ~114 mil caracteres.
+- Se o site mudar o menu, `ensureHighEffort` só loga erro; ajustar o seletor do botão/slider.

@@ -34,6 +34,8 @@ const MAX_REQUEST_BYTES = 28 * 1024 * 1024;
 const MAX_RESPONSE_MEDIA_BYTES = 6 * 1024 * 1024;
 // Local guardrail, not an assertion about the ChatGPT account's quota.
 const MAX_PROMPT_CHARS = Number(process.env.MUSE_MAX_PROMPT_CHARS || 100000);
+// O site recusa por tokens: quando o botão de envio fica desabilitado, o teto efetivo cai para 70% do que foi recusado.
+let effectiveMaxChars = MAX_PROMPT_CHARS;
 const ROTATE_CHARS = Number(process.env.MUSE_ROTATE_CHARS || 300000);
 const ROTATE_TURNS = Number(process.env.MUSE_ROTATE_TURNS || 40);
 const FULL_INSTRUCTIONS_EVERY = 6;
@@ -631,6 +633,24 @@ async function uploadFiles(files, signal) {
   await museBrowserOperation(() => inputs.first().setInputFiles(files), signal, "Anexar arquivos ao ChatGPT");
 }
 
+// Deixa o esforço de raciocínio no máximo ("High"): no modo Instant o site recusa mensagens menores. Nunca derruba o envio.
+async function ensureHighEffort() {
+  try {
+    const picker = musePage.locator('button[aria-label="Select ChatGPT model"]').first();
+    if (!await picker.count() || /high/i.test(await picker.innerText({ timeout: 3000 }))) return;
+    await picker.click({ timeout: 3000 });
+    const slider = musePage.locator("[role=slider][aria-valuemax]").first();
+    await slider.waitFor({ state: "attached", timeout: 3000 });
+    await slider.focus();
+    await musePage.keyboard.press("End");
+    await musePage.keyboard.press("Escape");
+    console.info(JSON.stringify({ event: "muse_effort", set: "high", label: (await picker.innerText({ timeout: 3000 })).trim() }));
+  } catch (error) {
+    await musePage.keyboard.press("Escape").catch(() => {});
+    console.warn(JSON.stringify({ event: "muse_effort", error: String(error.message || error).slice(0, 120) }));
+  }
+}
+
 async function submitText(prompt, files, requestHash, signal, attempt = 0) {
   signal.throwIfAborted();
   if (!conversation.pendingSubmission) {
@@ -638,6 +658,7 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
     const composer = await findComposer(signal);
     const siteLimit = await museBrowserOperation(() => composer.evaluate((element) => element.maxLength), signal, "Verificar o limite do campo");
     checkPromptLength(prompt, siteLimit > 0 ? Math.min(siteLimit, MAX_PROMPT_CHARS) : MAX_PROMPT_CHARS);
+    await ensureHighEffort();
     if (files.length) await uploadFiles(files, signal);
     const beforeMessageIds = await museBrowserOperation(() => musePage.locator('[data-content-search-unit-key]').evaluateAll((groups) => groups.map((group) => group.getAttribute("data-content-search-unit-key"))), signal, "Identificar as mensagens anteriores");
     const beforeMedia = await readMediaSources(signal);
@@ -666,7 +687,10 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
       if (!sent) {
         conversation.pendingSubmission = undefined;
         await saveConversations();
-        throw new Error("Escrevi a mensagem, mas não encontrei o botão de envio do ChatGPT. Configure MUSE_SEND_SELECTOR para o botão desta página.");
+        await museBrowserOperation(() => composer.fill(""), signal, "Limpar o campo de mensagem").catch(() => {});
+        effectiveMaxChars = Math.max(60000, Math.floor(prompt.length * 0.7));
+        console.warn(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "send_disabled_too_long", promptChars: prompt.length, newMaxChars: effectiveMaxChars }));
+        throw Object.assign(new Error(`O ChatGPT recusou o envio por tamanho (${prompt.length} caracteres). O limite desta ponte caiu para ${effectiveMaxChars}; repita a solicitação.`), { status: 503, code: "muse_prompt_too_large_retry", retryable: true });
       }
     }
     await museBrowserOperation(() => musePage.waitForURL((url) => /^\/c\/[a-zA-Z0-9-]+$/.test(url.pathname), { timeout: 15000 }), signal, "Confirmar o envio ao ChatGPT");
@@ -1172,6 +1196,8 @@ async function handleCompletion(req, res) {
       }
       console.info(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "started", queueWaitMs }));
       const tools = toolList(body);
+      // Diagnóstico (só tamanhos, sem conteúdo): papel:caracteres de cada mensagem recebida do OpenCode.
+      console.info(JSON.stringify({ event: "muse_request_shape", request: requestHash.slice(0, 12), tools: tools.length, messages: body.messages.slice(-30).map((m) => `${m.role}:${typeof m.content === "string" ? m.content.length : JSON.stringify(m.content ?? "").length}`), total: body.messages.length }));
       wantMarkdown = tools.length === 0;
       const toolsKey = sha(JSON.stringify({ tools: tools.map((tool) => tool.function), system: body.messages.filter((message) => message.role === "system" || message.role === "developer") }));
       let requestMessages;
@@ -1184,13 +1210,13 @@ async function handleCompletion(req, res) {
       if (conversation.pendingSubmission?.requestHash === requestHash) {
         requestMessages = { prompt: conversation.pendingSubmission.prompt, files: [] };
       } else if (!conversation.previousMessages.length || !isPrefix(conversation.previousMessages, body.messages)) {
-        const budget = MAX_PROMPT_CHARS - toolInstructions(tools, body.tool_choice).length - 3000;
+        const budget = effectiveMaxChars - toolInstructions(tools, body.tool_choice).length - 3000;
         const fit = fitHistory(body.messages, budget);
         requestMessages = initialPrompt(capMessages(fit.messages, budget), tools, body.tool_choice, { omitted: fit.omitted });
         sentFull = true;
       } else {
         const compact = tools.length > 0 && conversation.toolsKey === toolsKey && (conversation.sinceFull || 0) < FULL_INSTRUCTIONS_EVERY;
-        requestMessages = followupPrompt(capMessages(body.messages.slice(conversation.previousMessages.length), MAX_PROMPT_CHARS - toolInstructions(tools, body.tool_choice).length - 3000), tools, body.tool_choice, { compact });
+        requestMessages = followupPrompt(capMessages(body.messages.slice(conversation.previousMessages.length), effectiveMaxChars - toolInstructions(tools, body.tool_choice).length - 3000), tools, body.tool_choice, { compact });
         sentFull = !compact;
       }
       let answer = await submitWithRecovery(sessionId, requestMessages.prompt, requestMessages.files, requestHash, signal);
