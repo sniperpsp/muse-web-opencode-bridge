@@ -68,3 +68,9 @@ Ler `authenticated` e `url` do status e **olhar o screenshot** antes de supor a 
 - **Correção:** `toMarkdown` (`src/protocol.js`) remove `**`/`__` do texto dos títulos. Teste novo em `chatgpt/src/protocol.test.js`. Aplicado só no chatgpt (deepseek e gemini têm o mesmo trecho e podem ter o mesmo problema; não foram tocados a pedido do usuário).
 - **Log novo** no evento `completed` do ChatGPT: `tools`, `markdown`, `returnedChars`, `h2Lines`, `head` (80 caracteres).
 - A "conversa muito longa" no ChatGPT (`thread_abandoned: message_too_long`) acontece na 1ª tentativa e é tratada: a ponte abre conversa nova e reenvia (~117 mil caracteres, aceito).
+
+## 2026-12-07: ponte Gemini removida do uso
+- Motivo: pesada (≈1 GB de RAM, histórico de CPU alta) e a menos confiável (~100k de contexto).
+- Feito nesta máquina: contêiner `gemini-opencode-bridge` parado e removido (`docker compose down` em `gemini/`); provedor `gemini` retirado do `~/.config/opencode/opencode.jsonc` (backup `opencode.jsonc.bak-sem-gemini-20261207`). O volume `gemini-opencode-bridge-data` (login do Gemini) foi mantido; apague com `docker volume rm gemini-opencode-bridge-data` se não for voltar.
+- Código `gemini/` continua no repositório (não apagado). `gateway/scripts/gt-gateway` ainda cita `gemini` na cadeia padrão; o gateway não está em execução aqui (a porta 8787 é do caveman-proxy). Se for usar o gateway, tirar `gemini` da cadeia.
+- Para voltar: `cd gemini && docker compose up -d --build` e recolocar o provedor `gemini` (baseURL `http://127.0.0.1:4347/v1`) no `opencode.jsonc`.
