@@ -62,3 +62,9 @@ Ler `authenticated` e `url` do status e **olhar o screenshot** antes de supor a 
 - **Ajuste feito (só configuração, fora do git):** `chatgpt/.env` `MUSE_MAX_PROMPT_CHARS` 480000 → **300000**; contêiner recriado, `authenticated:true`. A ponte já corta o histórico para caber (`fitHistory`/`capMessages`) e responde `context_length_exceeded` acima do limite.
 - **Não medido:** o limite real atual do site. Se ainda recusar, reduzir mais (200000) ou implementar envio em partes/anexo `.txt` (não existe hoje).
 - **Cuidado:** não encher o composer da ponte com testes de tamanho grande (travou a página e exigiu `docker restart`).
+
+## Incidente 2026-12-06 (4): compactação do OpenCode "did not match the required template" no ChatGPT
+- **Causa:** o ChatGPT devolve os títulos como `<h2><strong>Objective</strong></h2>`; `toMarkdown` virava `## **Objective**`. O validador do OpenCode compara a linha inteira com `## Objective` (lista: Objective, Requirements, Decisions, Work State, Next Move, Relevant Files, Important Context; subtítulos `### Completed/Active/Blocked`), então recusava duas vezes. Achado pelo log novo (`head`, `h2Lines`) no evento `completed`.
+- **Correção:** `toMarkdown` (`src/protocol.js`) remove `**`/`__` do texto dos títulos. Teste novo em `chatgpt/src/protocol.test.js`. Aplicado em chatgpt, deepseek e gemini (muse tem o `toMarkdown` diferente, sem esse trecho). Só o contêiner do **ChatGPT** foi reconstruído; deepseek e gemini precisam de rebuild para valer.
+- **Log novo** no evento `completed` do ChatGPT: `tools`, `markdown`, `returnedChars`, `h2Lines`, `head` (80 caracteres).
+- A "conversa muito longa" no ChatGPT (`thread_abandoned: message_too_long`) acontece na 1ª tentativa e é tratada: a ponte abre conversa nova e reenvia (~117 mil caracteres, aceito).

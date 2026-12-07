@@ -443,3 +443,8 @@ test("guardrail: conversas paradas além do prazo saem; a atual e as com envio p
   assert.deepEqual([...map.keys()], ["atual", "pendente", "sem-data", "nova"]);
   assert.equal(map.get("sem-data").usedAt, 1000);
 });
+
+test("título com negrito dentro (<h2><strong>) sai como '## Título' puro, sem ** (validador do OpenCode compara a linha inteira)", () => {
+  const root = fake("div", [fake("h2", [fake("strong", [txt("Objective")])]), fake("ul", [fake("li", [txt("x")])])]);
+  assert.equal(toMarkdown(root), "## Objective\n\n- x");
+});

@@ -1218,7 +1218,8 @@ async function handleCompletion(req, res) {
       conversation.previousMessages = body.messages.slice();
       conversation.previousRequestHash = requestHash;
       conversation.previousResponse = result;
-      console.info(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "completed", elapsedMs: Date.now() - conversation.pendingSubmission.startedAt, finish: result.choices[0].finish_reason }));
+      const returned = result.choices[0].message.content || "";
+      console.info(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "completed", elapsedMs: Date.now() - conversation.pendingSubmission.startedAt, finish: result.choices[0].finish_reason, tools: tools.length, markdown: wantMarkdown, returnedChars: returned.length, h2Lines: (returned.match(/^## /gm) || []).length, head: returned.slice(0, 80) }));
       conversation.pendingSubmission = undefined;
       delete conversation.pendingBody;
       await rememberThread();
