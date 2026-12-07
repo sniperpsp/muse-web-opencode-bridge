@@ -280,7 +280,7 @@ export function toMarkdown(root) {
       if (n.nodeType === 3) { out += n.textContent; continue; }
       if (n.nodeType !== 1) continue;
       const tag = n.tagName.toLowerCase();
-      if (/^h[1-6]$/.test(tag)) out += `\n\n${"#".repeat(Number(tag[1]))} ${walk(n).replace(/\*\*|__/g, "").trim()}\n\n`;
+      if (/^h[1-6]$/.test(tag)) out += `\n\n${"#".repeat(Number(tag[1]))} ${walk(n).trim()}\n\n`;
       else if (tag === "p") out += `\n\n${walk(n).trim()}\n\n`;
       else if (tag === "ul" || tag === "ol") { let i = 0; out += "\n"; for (const li of n.children) if (li.tagName === "LI") out += `${tag === "ol" ? `${++i}. ` : "- "}${walk(li).trim().replace(/\n+/g, " ")}\n`; out += "\n"; }
       else if (tag === "pre") out += `\n\n\`\`\`\n${(n.querySelector("code") || n).innerText.replace(/\n$/, "")}\n\`\`\`\n\n`;
