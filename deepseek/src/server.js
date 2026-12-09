@@ -7,7 +7,7 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { conversationMessages, currentReply, finalText, pruneConversations, localTitle, looksLikeToolCall, parseContent, parseToolCall, simpleGreeting, toMarkdown } from "./protocol.js";
-import { capMessages, checkPromptLength, composerText, fitHistory, isDeliveryError, isPromptSizeError, needsRotation } from "./protocol.js";
+import { capMessages, checkPromptLength, composerText, fitHistory, isDeliveryError, isPromptSizeError, needsRotation, splitForAttachment } from "./protocol.js";
 import { checkUpdate } from "./updates.js";
 import { createRequestQueue } from "./queue.js";
 import { withBrowserOperationTimeout } from "./browser-operation.js";
@@ -39,6 +39,8 @@ const MAX_REQUEST_BYTES = 28 * 1024 * 1024;
 const MAX_RESPONSE_MEDIA_BYTES = 6 * 1024 * 1024;
 // Local guardrail, not an assertion about the DeepSeek account's quota.
 const MAX_PROMPT_CHARS = Number(process.env.MUSE_MAX_PROMPT_CHARS || 100000);
+// Acima disto o prompt vai como arquivo anexo (o site converte colagens longas em .txt e lê só ~88%).
+const INLINE_MAX_CHARS = Number(process.env.MUSE_INLINE_MAX_CHARS || 30000);
 const ROTATE_CHARS = Number(process.env.MUSE_ROTATE_CHARS || 300000);
 const ROTATE_TURNS = Number(process.env.MUSE_ROTATE_TURNS || 40);
 const FULL_INSTRUCTIONS_EVERY = 6;
@@ -647,11 +649,13 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
     const composer = await findComposer(signal);
     const siteLimit = await museBrowserOperation(() => composer.evaluate((element) => element.maxLength), signal, "Verificar o limite do campo");
     checkPromptLength(prompt, siteLimit > 0 ? Math.min(siteLimit, MAX_PROMPT_CHARS) : MAX_PROMPT_CHARS);
-    if (files.length) await uploadFiles(files, signal);
+    const sendable = splitForAttachment(prompt, INLINE_MAX_CHARS);
+    const toUpload = sendable.file ? [...files, sendable.file] : files;
+    if (toUpload.length) await uploadFiles(toUpload, signal);
     await museBrowserOperation(() => musePage.evaluate(stampMessages, [MESSAGE_UNIT_SELECTOR, MESSAGE_ID_ATTR]), signal, "Numerar as mensagens");
     const beforeMessageIds = await museBrowserOperation(() => musePage.locator(MESSAGE_UNIT_SELECTOR).evaluateAll((groups, idAttr) => groups.map((group) => group.getAttribute(idAttr)), MESSAGE_ID_ATTR), signal, "Identificar as mensagens anteriores");
     const beforeMedia = await readMediaSources(signal);
-    if (prompt) await museBrowserOperation(() => composer.fill(composerText(prompt)), signal, "Escrever a mensagem no DeepSeek");
+    if (prompt) await museBrowserOperation(() => composer.fill(composerText(sendable.text)), signal, "Escrever a mensagem no DeepSeek");
     signal.throwIfAborted();
     conversation.pendingSubmission = { requestHash, prompt, beforeMessageIds, beforeMedia, startedAt: Date.now(), phase: "sending", attempt };
     await saveConversations();
@@ -684,7 +688,7 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
     await rememberThread();
     conversation.pendingSubmission.phase = "waiting";
     await saveConversations();
-    console.info(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "waiting", promptChars: prompt.length }));
+    console.info(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "waiting", promptChars: prompt.length, asFile: !!sendable.file }));
   } else {
     console.info(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "resuming" }));
   }
