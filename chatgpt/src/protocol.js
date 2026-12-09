@@ -263,6 +263,15 @@ export function needsRotation(conversation, maxChars, maxTurns) {
 }
 
 
+// Prompt grande demais para colar no campo: vai inteiro num .txt anexado e o campo leva só um aviso curto
+// mais o FIM do prompt (onde ficam as instruções da vez), porque o site pode ler só o começo de arquivos longos.
+export function splitForAttachment(prompt, inlineMax, tailChars = 2500) {
+  if (prompt.length <= inlineMax) return { text: prompt, file: null };
+  const tail = prompt.slice(-tailChars);
+  const text = `O contexto completo desta chamada está no arquivo anexo contexto.txt. Leia o arquivo inteiro e siga as instruções dele. Se o arquivo vier cortado, o final dele é este (siga também):\n\n--- FINAL DO ARQUIVO ---\n${tail}`;
+  return { text, file: { name: "contexto.txt", mimeType: "text/plain", buffer: Buffer.from(prompt, "utf8") } };
+}
+
 // O editor do chatgpt.com (ProseMirror) cria um parágrafo por linha e fica lento (~40 ms/linha: 500 linhas = 19 s, travava o Chromium).
 // Texto sem quebras de linha entra em <1 s mesmo com 300k caracteres, então prompts longos vão numa linha só, com ⏎ no lugar das quebras.
 export const MAX_COMPOSER_LINES = 120;

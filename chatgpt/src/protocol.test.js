@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { conversationMessages, currentReply, finalText, pruneConversations, localTitle, looksLikeToolCall, parseContent, parseToolCall, simpleGreeting, toMarkdown, transcriptDelta } from "./protocol.js";
-import { capMessages, checkPromptLength, composerText, fitHistory, isDeliveryError, isPromptSizeError, needsRotation } from "./protocol.js";
+import { capMessages, checkPromptLength, composerText, fitHistory, isDeliveryError, isPromptSizeError, needsRotation, splitForAttachment } from "./protocol.js";
 import { updateStatus } from "./updates.js";
 import { spawn } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -447,4 +447,13 @@ test("guardrail: conversas paradas além do prazo saem; a atual e as com envio p
 test("título com negrito dentro (<h2><strong>) sai como '## Título' puro, sem ** (validador do OpenCode compara a linha inteira)", () => {
   const root = fake("div", [fake("h2", [fake("strong", [txt("Objective")])]), fake("ul", [fake("li", [txt("x")])])]);
   assert.equal(toMarkdown(root), "## Objective\n\n- x");
+});
+
+test("prompt grande vai como anexo e o campo leva o fim das instruções", () => {
+  assert.deepEqual(splitForAttachment("curto", 10), { text: "curto", file: null });
+  const prompt = "x".repeat(50) + "INSTRUCAO FINAL";
+  const out = splitForAttachment(prompt, 20, 15);
+  assert.equal(out.file.name, "contexto.txt");
+  assert.equal(out.file.buffer.toString("utf8"), prompt);
+  assert.ok(out.text.includes("INSTRUCAO FINAL") && out.text.length < prompt.length + 400);
 });

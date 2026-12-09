@@ -7,7 +7,7 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
 import { conversationMessages, currentReply, finalText, pruneConversations, localTitle, looksLikeToolCall, parseContent, parseToolCall, simpleGreeting, toMarkdown } from "./protocol.js";
-import { capMessages, checkPromptLength, composerText, fitHistory, isDeliveryError, isPromptSizeError, needsRotation } from "./protocol.js";
+import { capMessages, checkPromptLength, composerText, fitHistory, isDeliveryError, isPromptSizeError, needsRotation, splitForAttachment } from "./protocol.js";
 import { checkUpdate } from "./updates.js";
 import { createRequestQueue } from "./queue.js";
 import { withBrowserOperationTimeout } from "./browser-operation.js";
@@ -36,6 +36,8 @@ const MAX_RESPONSE_MEDIA_BYTES = 6 * 1024 * 1024;
 const MAX_PROMPT_CHARS = Number(process.env.MUSE_MAX_PROMPT_CHARS || 100000);
 // O site recusa por tokens: quando o botão de envio fica desabilitado, o teto efetivo cai para 70% do que foi recusado.
 let effectiveMaxChars = MAX_PROMPT_CHARS;
+// Acima disto o prompt vai como arquivo anexo em vez de colado no campo.
+const INLINE_MAX_CHARS = Number(process.env.MUSE_INLINE_MAX_CHARS || 60000);
 const ROTATE_CHARS = Number(process.env.MUSE_ROTATE_CHARS || 300000);
 const ROTATE_TURNS = Number(process.env.MUSE_ROTATE_TURNS || 40);
 const FULL_INSTRUCTIONS_EVERY = 6;
@@ -659,10 +661,12 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
     const siteLimit = await museBrowserOperation(() => composer.evaluate((element) => element.maxLength), signal, "Verificar o limite do campo");
     checkPromptLength(prompt, siteLimit > 0 ? Math.min(siteLimit, MAX_PROMPT_CHARS) : MAX_PROMPT_CHARS);
     await ensureHighEffort();
-    if (files.length) await uploadFiles(files, signal);
+    const sendable = splitForAttachment(prompt, INLINE_MAX_CHARS);
+    const toUpload = sendable.file ? [...files, sendable.file] : files;
+    if (toUpload.length) await uploadFiles(toUpload, signal);
     const beforeMessageIds = await museBrowserOperation(() => musePage.locator('[data-content-search-unit-key]').evaluateAll((groups) => groups.map((group) => group.getAttribute("data-content-search-unit-key"))), signal, "Identificar as mensagens anteriores");
     const beforeMedia = await readMediaSources(signal);
-    if (prompt) await museBrowserOperation(() => composer.fill(composerText(prompt)), signal, "Escrever a mensagem no ChatGPT");
+    if (prompt) await museBrowserOperation(() => composer.fill(composerText(sendable.text)), signal, "Escrever a mensagem no ChatGPT");
     signal.throwIfAborted();
     conversation.pendingSubmission = { requestHash, prompt, beforeMessageIds, beforeMedia, startedAt: Date.now(), phase: "sending", attempt };
     await saveConversations();
@@ -697,7 +701,7 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
     await rememberThread();
     conversation.pendingSubmission.phase = "waiting";
     await saveConversations();
-    console.info(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "waiting", promptChars: prompt.length }));
+    console.info(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "waiting", promptChars: prompt.length, asFile: !!sendable.file }));
   } else {
     console.info(JSON.stringify({ event: "muse_submission", request: requestHash.slice(0, 12), phase: "resuming" }));
   }
