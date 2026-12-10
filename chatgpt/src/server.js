@@ -708,7 +708,11 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
     if (process.env.MUSE_SEND_SELECTOR) {
       await museBrowserOperation(() => curPage().locator(process.env.MUSE_SEND_SELECTOR).last().click(), signal, "Enviar a mensagem ao ChatGPT");
     } else {
-      const sent = await museBrowserOperation(async () => {
+      // Com anexo, o botão Enviar fica desativado até o upload terminar: espera (até ~60 s) antes de concluir "grande demais".
+      const sendDeadline = Date.now() + (toUpload.length ? 60000 : 0);
+      let sent = false;
+      do {
+      sent = await museBrowserOperation(async () => {
         const send = curPage().getByRole("button", { name: /enviar|send|mandar|submit/i }).last();
         if (await send.count() && await send.isVisible() && await send.isEnabled()) {
           await send.click();
@@ -722,6 +726,8 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
         }
         return false;
       }, signal, "Enviar a mensagem ao ChatGPT");
+      if (!sent && Date.now() < sendDeadline) await new Promise((r) => setTimeout(r, 1500));
+      } while (!sent && Date.now() < sendDeadline);
       if (!sent) {
         conversation.pendingSubmission = undefined;
         await saveConversations();
