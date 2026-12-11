@@ -666,6 +666,19 @@ async function uploadFiles(files, signal) {
     }
     throw new Error("Não encontrei o seletor de arquivos do ChatGPT. Configure MUSE_ATTACH_SELECTOR para a versão desta página.");
   }
+  // O primeiro <input type=file> do ChatGPT costuma aceitar só 1 arquivo. Com vários: usa um input "multiple"; sem ele, anexa um por vez.
+  if (files.length > 1) {
+    const multiple = curPage().locator('input[type="file"][multiple]');
+    if (await museBrowserOperation(() => multiple.count(), signal, "Localizar o seletor de vários anexos")) {
+      await museBrowserOperation(() => multiple.first().setInputFiles(files), signal, "Anexar arquivos ao ChatGPT");
+      return;
+    }
+    for (const file of files) {
+      await museBrowserOperation(() => inputs.first().setInputFiles([file]), signal, "Anexar arquivos ao ChatGPT");
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    return;
+  }
   await museBrowserOperation(() => inputs.first().setInputFiles(files), signal, "Anexar arquivos ao ChatGPT");
 }
 
