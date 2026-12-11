@@ -51,9 +51,9 @@ function card(p, i) {
     out.className = "msg " + (r.ok ? "ok" : "bad"); out.textContent = r.ok ? `Respondeu em ${(r.ms / 1000).toFixed(1)} s: ${r.text}` : `Falhou (${r.status || "rede"}): ${r.msg}`;
     setTimeout(load, 1500);
   });
-  return h("div", { class: "card" + (p.enabled ? "" : " off") },
+  return h("div", { class: "card st-" + (cls || "idle") + (p.enabled ? "" : " off") },
     h("div", { class: "row" }, h("span", { class: "dot " + cls }), h("b", {}, `${i + 1}. ${p.name}`), h("span", { class: "mut grow" }, `${label} · ${p.baseURL}`),
-      btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }),
+      btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }, "ic"), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }, "ic"),
       test, btn("Editar", async () => form(p)), btn("Apagar", async () => { if (confirm(`Apagar "${p.name}"?`)) { await api(`/admin/providers/${p.id}`, "DELETE"); await load(); } }, "del")),
     h("div", { class: "chips" }, p.models.length ? p.models.map((m) => { const c = p.state.cooling.find((x) => x.model === m); return h("span", { class: "chip" + (c ? " cool" : ""), title: c ? `${c.reason} — volta em ${c.seconds}s` : "" }, c ? `${m} (${c.seconds}s)` : m); }) : h("span", { class: "mut" }, "nenhum modelo cadastrado")),
     usageRow(p),
@@ -115,7 +115,7 @@ async function render() {
   if (!key) return $app.replaceChildren(login());
   const url = `${location.origin}/v1`, fb = h("input", { type: "checkbox", checked: data.settings.fallbackAoEscolher });
   fb.addEventListener("change", () => api("/admin/settings", "PUT", { fallbackAoEscolher: fb.checked }));
-  const head = h("div", { class: "card" }, h("h1", {}, "Pool de APIs"),
+  const head = h("div", { class: "card hero" }, h("h1", {}, "Pool de APIs"),
     h("p", { class: "mut" }, "Uma saída só: se um provedor falhar, a chamada vai para o próximo da lista (de cima para baixo)."),
     h("div", { class: "row" }, h("span", { class: "mut" }, "URL:"), h("code", {}, url), h("button", { onclick: (e) => copy(url, e.target) }, "Copiar"),
       h("span", { class: "mut" }, "Modelos:"), h("code", {}, "pool-auto"), h("code", {}, "pool-visao"), h("span", { class: "mut" }, "Chave:"), h("button", { onclick: (e) => copy(key, e.target) }, "Copiar chave")),
