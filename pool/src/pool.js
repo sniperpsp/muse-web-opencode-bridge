@@ -135,6 +135,7 @@ export class Pool {
       const text = await res.text();
       let json; try { json = JSON.parse(text); } catch { return { err: { status: 502, msg: "resposta não é JSON" } }; }
       if (!json.choices?.length) return { err: { status: 502, msg: json.error?.message || "resposta sem choices" } };
+      for (const c of json.choices) if (c.message) { delete c.message.reasoning_content; delete c.message.reasoning; }
       for (const c of json.choices) if (typeof c.message?.content === "string" && c.message.content.includes("<think>")) c.message.content = stripThink(c.message.content);
       return { json };
     } catch (e) {

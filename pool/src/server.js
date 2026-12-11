@@ -77,7 +77,7 @@ export function createServer({ store, pool }) {
       // Reescreve linha a linha: tira o <think> do delta.content; o resto passa igual.
       const line = (l) => {
         const m = /^data:\s*(\{.*\})\s*$/.exec(l);
-        if (m) { try { const j = JSON.parse(m[1]), d = j.choices?.[0]?.delta; if (typeof d?.content === "string") { d.content = tf.feed(d.content); if (!d.content && !d.role && !j.choices[0].finish_reason && !j.usage) return ""; l = "data: " + JSON.stringify(j); } } catch {} }
+        if (m) { try { const j = JSON.parse(m[1]), d = j.choices?.[0]?.delta; if (d) { delete d.reasoning_content; delete d.reasoning; } if (typeof d?.content === "string") { d.content = tf.feed(d.content); if (!d.content && !d.role && !j.choices[0].finish_reason && !j.usage) return ""; l = "data: " + JSON.stringify(j); } } catch {} }
         return l + "\n";
       };
       const push = (chunk) => { bytes += chunk.length; const t = dec.decode(chunk, { stream: true }); tail = (tail + t).slice(-6000); buf += t; const ls = buf.split("\n"); buf = ls.pop(); for (const l of ls) res.write(line(l.replace(/\r$/, ""))); };
