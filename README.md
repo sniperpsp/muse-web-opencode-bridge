@@ -1,6 +1,6 @@
 # Pontes web → OpenCode e Claude Code
 
-Pontes que expõem a interface web de um chat de IA como uma API local compatível com OpenAI, e um gateway que as junta atrás de uma única API no formato da Anthropic. Dá para usar no [OpenCode](https://opencode.ai) e no Claude Code. Cada ponte roda em um container Docker com um Chromium próprio: você faz login uma vez, pela tela remota (noVNC), e a sessão fica salva em um volume.
+Pontes que expõem a interface web de um chat de IA como uma API local compatível com OpenAI, e um **pool** que junta várias APIs (as suas e as pontes) atrás de uma única saída, com fallback automático. Dá para usar no [OpenCode](https://opencode.ai) e no Claude Code. Cada ponte roda em um container Docker com um Chromium próprio: você faz login uma vez, pela tela remota (noVNC), e a sessão fica salva em um volume.
 
 > Projeto comunitário e não oficial. Usa a conta pessoal de cada site, não a API oficial. Mudanças nos sites podem quebrar a automação, e os termos de cada serviço continuam valendo. Cada pessoa autentica a própria conta.
 
@@ -9,7 +9,7 @@ Pontes que expõem a interface web de um chat de IA como uma API local compatív
 | Peça | O que é |
 |---|---|
 | **Pontes** (`muse/`, `chatgpt/`, `deepseek/`, `gemini/`) | uma por site, cada uma com seu Dockerfile, compose, `src/` e testes |
-| **`gateway/`** | API `POST /v1/messages` (Anthropic) que roteia entre as pontes, liga e desliga os containers, ajusta o prompt ao limite de cada uma e confere as respostas |
+| **`pool/`** | uma saída OpenAI só (`/v1/chat/completions`) para várias APIs (URL + chave cadastradas num painel) e pontes; se uma falha, a chamada vai para a próxima |
 
 ## As quatro pontes
 
@@ -92,12 +92,12 @@ bash instalar.sh
 
 O agente pergunta quais sites você quer, sobe as pontes, abre uma janela de login por site (você entra na sua conta) e registra tudo no OpenCode. Ele não precisa da sua senha. O roteiro dele está em [`INSTALAR.md`](INSTALAR.md).
 
-**Você mesmo, com um comando.** Precisa de Docker com Compose, Python 3 e, para o gateway, Node 18+:
+**Você mesmo, com um comando.** Precisa de Docker com Compose, Python 3:
 
 ```bash
 git clone https://github.com/sniperpsp/muse-web-opencode-bridge.git && cd muse-web-opencode-bridge
 python3 instalar.py                          # pergunta o que instalar
-python3 instalar.py --pontes deepseek,muse   # ou escolha direto (--todas, --sem-gateway, --sem-abrir)
+python3 instalar.py --pontes deepseek,muse   # ou escolha direto (--todas, --sem-abrir)
 ```
 
 O instalador sobe as pontes, abre a janela de login de cada site, espera você entrar, lê as chaves, testa com um "pong", registra os provedores no `~/.config/opencode/opencode.jsonc` (com backup) e instala `gt-claude` e `gt-opencode`. Pode ser rodado de novo: o que já está pronto é pulado.
@@ -106,22 +106,20 @@ O instalador sobe as pontes, abre a janela de login de cada site, espera você e
 
 ## NVIDIA direto (sem ponte)
 
-Dez modelos da API oficial da NVIDIA entram no OpenCode como perfis **GT NVIDIA <modelo>**, ao lado do GT Auto, cada um com "para que é bom" na parte cinza do seletor. O instalador pergunta se você quer (`python3 instalar.py`), ou rode só eles com `gt-nvidia-key` + `python3 instalar.py --nvidia`. Lista, testes e como acrescentar modelos em [gateway/README.md](gateway/README.md#nvidia-direto-no-opencode). A chave fica só em `~/.config/gateway/nvidia.key`, nunca no repositório.
+Dez modelos da API oficial da NVIDIA entram no OpenCode como perfis **GT NVIDIA <modelo>**, ao lado do GT Auto, cada um com "para que é bom" na parte cinza do seletor. O instalador pergunta se você quer (`python3 instalar.py`), ou rode só eles com `gt-nvidia-key` + `python3 instalar.py --nvidia`. Lista, testes e como acrescentar modelos em [o código do instalador](instalar.py). A chave fica só em `~/.config/gateway/nvidia.key`, nunca no repositório.
 
-## Gateway (OpenCode e Claude Code sobre as pontes)
+## Pool (várias APIs, uma saída só, com fallback)
 
 ```bash
-cp gateway/scripts/gt-* ~/.local/bin/
-gt-claude      # Claude Code pelo gateway
-gt-opencode    # OpenCode pelo gateway (modelo único "GT Auto")
+cd pool && docker compose up -d --build     # painel em http://127.0.0.1:4380 ; a chave de entrada fica em pool/data/key
 ```
 
-O gateway escolhe a ponte pelo tamanho da conversa, distribui a carga entre réplicas, liga os containers só quando precisam, compacta históricos grandes e reenvia respostas inválidas. Configuração, roteamento e guardrails: [`gateway/README.md`](gateway/README.md). Limites e a rota em uso: [`gateway/LIMITES.md`](gateway/LIMITES.md).
+No painel você cadastra cada provedor (nome, URL base `.../v1`, chave, modelos, limite por minuto) e define a ordem de prioridade. Os clientes (OpenCode etc.) usam sempre `http://127.0.0.1:4380/v1` com o modelo `pool-auto`: a chamada vai para o primeiro da lista e, se ele falhar (erro 5xx, 429, resposta vazia, tempo esgotado), passa para o próximo. Quem falhou "descansa" por um tempo. Detalhes em [`pool/README.md`](pool/README.md).
 
 ## Dia a dia
 
 - **Atualizar uma ponte:** `cd <pasta> && docker compose up -d --build`. Espere não haver envio em andamento; o login continua no volume.
-- **Ver logs:** `docker logs -f chatgpt-opencode-bridge`; do gateway, `~/.config/gateway/gateway.log`.
+- **Ver logs:** `docker logs -f chatgpt-opencode-bridge`. Do pool: `docker logs -f pool-opencode-bridge` ou a seção "Últimas chamadas" do painel.
 - **Reenvio de uma chamada:** o OpenCode reenvia o mesmo pedido quando a chamada falha. A ponte reconhece o pedido repetido e volta a ler a resposta que já está na conversa, sem digitar de novo no site.
 - **Pedido preso:** o painel tem **Limpar pendentes** e **Reenviar pendentes**. Eles ignoram a sessão que está em andamento. Um pendente antigo (10 min) é liberado quando chega uma mensagem nova.
 - **Uma conversa por sessão do OpenCode:** a ponte abre uma conversa nova no site para cada sessão. No ChatGPT, se a conversa ficar grande demais ou quebrar, ela abre uma nova automaticamente.
@@ -130,7 +128,7 @@ O gateway escolhe a ponte pelo tamanho da conversa, distribui a carga entre rép
 
 ## Segurança
 
-- A chave da ponte fica no volume (`/data/api-key`) e no seu `opencode.jsonc`; a do gateway, em `~/.config/gateway/key`. Nunca as coloque no repositório nem no chat.
+- A chave da ponte fica no volume (`/data/api-key`) e no seu `opencode.jsonc`; a do pool, em `pool/data/key`. Nunca as coloque no repositório nem no chat.
 - Os arquivos `.env`, `data/` e `opencode.json*` estão no `.gitignore`.
 - Usar a interface web pela automação pode contrariar os termos do serviço. O risco é seu.
 
@@ -143,8 +141,8 @@ muse/       ponte do Muse AI (instalador Windows/WSL, docs, testes)
 chatgpt/    ponte do ChatGPT (chatgpt.com)
 deepseek/   ponte do DeepSeek (chat.deepseek.com)
 gemini/     ponte do Gemini (gemini.google.com)
-gateway/    server.js (sem dependências), test.mjs, LIMITES.md, medir-limite.py
-  scripts/  gt-gateway, gt-claude, gt-opencode, replicar.py e exemplos de configuração
+pool/       várias APIs atrás de uma saída só (painel, fallback, sem dependências)
+scripts/    gt-nvidia-key (grava a chave da NVIDIA sem mostrar na tela)
 ```
 
-As pontes são independentes: cada pasta tem `Dockerfile`, `docker-compose.yml`, `src/` e testes (`npm ci && npm test`). O gateway fala `POST /v1/messages` (formato da API da Anthropic, com `tool_use`) e traduz para o `/v1/chat/completions` das pontes.
+As pontes são independentes: cada pasta tem `Dockerfile`, `docker-compose.yml`, `src/` e testes (`npm ci && npm test`). O pool tem o próprio `README.md` e testes (`cd pool && npm test`).

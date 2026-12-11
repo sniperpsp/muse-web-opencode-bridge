@@ -48,7 +48,7 @@ Ler `authenticated` e `url` do status e **olhar o screenshot** antes de supor a 
 - MonkeyCode foi avaliado e descartado (o termo de uso proíbe repassar a conta a outras ferramentas).
 
 ## Testes
-`node gateway/test.mjs` · `python3 -m unittest gateway.test_installer` · `npm ci && npm test` dentro de cada ponte.
+`npm ci && npm test` dentro de cada ponte · `cd pool && npm test`.
 
 ## Incidente 2026-12-06 (2): ChatGPT "página não pronta" estando logado
 - **Causa:** o ChatGPT passou a ter dois `contenteditable` na página (`aria-label="Ask ChatGPT"`, visível, e `"Work with ChatGPT"`, invisível). O fallback genérico usava `.last()`, que pegava o invisível, então a ponte achava que não havia caixa de mensagem (`authenticated:false`, `muse_page_not_ready`) mesmo logada.
@@ -58,7 +58,7 @@ Ler `authenticated` e `url` do status e **olhar o screenshot** antes de supor a 
 
 ## Incidente 2026-12-06 (3): ChatGPT "Message is too long" no compactar do OpenCode
 - **Sintoma:** o site mostrou "Message is too long" no composer com o prompt de compactação do OpenCode colado; antes disso a ponte dava `Escrever a mensagem no ChatGPT excedeu 15000 ms` (colar centenas de milhares de caracteres no `contenteditable` é lento) seguido de `muse_browser_reconnecting`.
-- **Causa provável:** o limite do site é por tokens, não por caracteres. `gateway/LIMITES.md` mediu 475k caracteres como o máximo (500k recusado) com texto comum; conteúdo de código/JSON tem mais tokens por caractere e estoura antes.
+- **Causa provável:** o limite do site é por tokens, não por caracteres. uma medição antiga (pasta `gateway/`, removida) deu 475k caracteres como o máximo (500k recusado) com texto comum; conteúdo de código/JSON tem mais tokens por caractere e estoura antes.
 - **Ajuste feito (só configuração, fora do git):** `chatgpt/.env` `MUSE_MAX_PROMPT_CHARS` 480000 → **300000**; contêiner recriado, `authenticated:true`. A ponte já corta o histórico para caber (`fitHistory`/`capMessages`) e responde `context_length_exceeded` acima do limite.
 - **Não medido:** o limite real atual do site. Se ainda recusar, reduzir mais (200000) ou implementar envio em partes/anexo `.txt` (não existe hoje).
 - **Cuidado:** não encher o composer da ponte com testes de tamanho grande (travou a página e exigiu `docker restart`).
@@ -72,7 +72,7 @@ Ler `authenticated` e `url` do status e **olhar o screenshot** antes de supor a 
 ## 2026-12-07: ponte Gemini removida do uso
 - Motivo: pesada (≈1 GB de RAM, histórico de CPU alta) e a menos confiável (~100k de contexto).
 - Feito nesta máquina: contêiner `gemini-opencode-bridge` parado e removido (`docker compose down` em `gemini/`); provedor `gemini` retirado do `~/.config/opencode/opencode.jsonc` (backup `opencode.jsonc.bak-sem-gemini-20261207`). O volume `gemini-opencode-bridge-data` (login do Gemini) foi mantido; apague com `docker volume rm gemini-opencode-bridge-data` se não for voltar.
-- Código `gemini/` continua no repositório (não apagado). `gateway/scripts/gt-gateway` ainda cita `gemini` na cadeia padrão; o gateway não está em execução aqui (a porta 8787 é do caveman-proxy). Se for usar o gateway, tirar `gemini` da cadeia.
+- Código `gemini/` continua no repositório (não apagado). O antigo gateway Anthropic foi removido; o `pool/` o substitui.
 - Para voltar: `cd gemini && docker compose up -d --build` e recolocar o provedor `gemini` (baseURL `http://127.0.0.1:4347/v1`) no `opencode.jsonc`.
 
 ## Incidente 2026-12-07 (5): "Message is too long" no ChatGPT em modo Instant

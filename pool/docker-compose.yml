@@ -1,0 +1,9 @@
+services:
+  pool:
+    build: .
+    container_name: pool-opencode-bridge
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4380:4380"   # só a sua máquina; a chave do pool fica em ./data/key
+    volumes:
+      - ./data:/data

@@ -1,0 +1,87 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import http from "node:http";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { Store } from "./store.js";
+import { Pool } from "./pool.js";
+import { createServer } from "./server.js";
+
+// Provedor falso: responde conforme o "modo" (ok, 503, 429, 401, vazio, stream).
+const fakes = [];
+function fake(mode) {
+  const s = http.createServer((req, res) => {
+    s.calls++;
+    let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
+      if (req.url === "/v1/models") { res.setHeader("Content-Type", "application/json"); return res.end(JSON.stringify({ data: [{ id: "m1" }, { id: "m2" }] })); }
+      const j = JSON.parse(b || "{}");
+      if (mode === "ok") { res.setHeader("Content-Type", "application/json"); return res.end(JSON.stringify({ choices: [{ message: { content: `ok-${j.model}` } }] })); }
+      if (mode === "empty") { res.setHeader("Content-Type", "application/json"); return res.end("{}"); }
+      if (mode === "stream") { res.setHeader("Content-Type", "text/event-stream"); res.write('data: {"choices":[{"delta":{"content":"a"}}]}\n\n'); return res.end("data: [DONE]\n\n"); }
+      res.statusCode = Number(mode); res.end("falhou");
+    });
+  });
+  s.calls = 0; fakes.push(s);
+  return new Promise((ok) => s.listen(0, "127.0.0.1", () => ok(s)));
+}
+const prov = (name, s, extra = {}) => ({ id: name, name, baseURL: `http://127.0.0.1:${s.address().port}/v1`, apiKey: "sk-teste-1234567890", models: ["m1"], rpm: 0, timeoutMs: 5000, enabled: true, ...extra });
+function mk(list) {
+  const store = new Store(fs.mkdtempSync(path.join(os.tmpdir(), "pool-")));
+  store.data.providers = list;
+  return { store, pool: new Pool(store) };
+}
+test.after(() => fakes.forEach((s) => s.close()));
+
+test("cai para o próximo quando o primeiro dá 503, e não bate de novo no que caiu", async () => {
+  const a = await fake("503"), b = await fake("ok");
+  const { pool } = mk([prov("A", a), prov("B", b)]);
+  const r = await pool.route({ model: "pool-auto", messages: [] });
+  assert.equal(r.via.provider, "B"); assert.equal(a.calls, 1);
+  await pool.route({ model: "pool-auto", messages: [] });
+  assert.equal(a.calls, 1, "A está em descanso, não deve ser chamado");
+});
+test("429 e resposta vazia também passam para o próximo", async () => {
+  const a = await fake("429"), b = await fake("empty"), c = await fake("ok");
+  const { pool } = mk([prov("A", a), prov("B", b), prov("C", c)]);
+  assert.equal((await pool.route({ messages: [] })).via.provider, "C");
+});
+test("401 bloqueia o provedor inteiro", async () => {
+  const a = await fake("401"), b = await fake("ok");
+  const { pool } = mk([prov("A", a, { models: ["m1", "m2"] }), prov("B", b)]);
+  await pool.route({ messages: [] }); await pool.route({ messages: [] });
+  assert.equal(a.calls, 1); assert.match(pool.state(pool.store.providers[0]).blocked, /401/);
+});
+test("limite local por minuto pula o provedor sem chamar", async () => {
+  const a = await fake("ok"), b = await fake("ok");
+  const { pool } = mk([prov("A", a, { rpm: 1 }), prov("B", b)]);
+  await pool.route({ messages: [] });
+  assert.equal((await pool.route({ messages: [] })).via.provider, "B"); assert.equal(a.calls, 1);
+});
+test("modelo escolhido vai primeiro; sem fallback só ele", async () => {
+  const a = await fake("ok"), b = await fake("503");
+  const { pool, store } = mk([prov("A", a), prov("B", b)]);
+  assert.equal((await pool.route({ model: "B/m1", messages: [] })).via.provider, "A");
+  store.settings.fallbackAoEscolher = false; pool.resetCooldowns();
+  await assert.rejects(pool.route({ model: "B/m1", messages: [] }), /Nenhum provedor/);
+});
+test("tudo em descanso: ainda tenta (força) em vez de recusar de cara", async () => {
+  const a = await fake("503");
+  const { pool } = mk([prov("A", a)]);
+  await assert.rejects(pool.route({ messages: [] })); await assert.rejects(pool.route({ messages: [] }));
+  assert.equal(a.calls, 2);
+});
+test("servidor: exige chave, entrega stream e mostra o provedor usado", async () => {
+  const a = await fake("503"), b = await fake("stream");
+  const { store, pool } = mk([prov("A", a), prov("B", b)]);
+  const srv = createServer({ store, pool }); await new Promise((ok) => srv.listen(0, "127.0.0.1", ok));
+  const base = `http://127.0.0.1:${srv.address().port}`; fakes.push(srv);
+  assert.equal((await fetch(`${base}/v1/models`)).status, 401);
+  const h = { Authorization: `Bearer ${store.key}`, "Content-Type": "application/json" };
+  const r = await fetch(`${base}/v1/chat/completions`, { method: "POST", headers: h, body: JSON.stringify({ model: "pool-auto", stream: true, messages: [{ role: "user", content: "oi" }] }) });
+  assert.equal(r.headers.get("x-pool-provider"), "B"); assert.match(await r.text(), /DONE/);
+  const list = await (await fetch(`${base}/admin/providers`, { headers: h })).json();
+  assert.ok(!JSON.stringify(list).includes("sk-teste-1234567890"), "a chave nunca sai pela API do painel");
+  const bad = await fetch(`${base}/admin/providers`, { method: "POST", headers: h, body: JSON.stringify({ name: "x", baseURL: "ftp://x", apiKey: "k" }) });
+  assert.equal(bad.status, 400);
+});

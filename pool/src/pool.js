@@ -1,0 +1,129 @@
+// Núcleo: escolhe o próximo provedor/modelo, chama e, se falhar, passa para o seguinte.
+// Falhas viram "descanso" (cooldown) para não bater de novo num provedor que acabou de cair.
+const dec = new TextDecoder();
+const retryMs = (h) => { const n = Number(h); return Number.isFinite(n) && n > 0 ? Math.min(n * 1000, 600000) : 0; };
+
+export class Pool {
+  constructor(store, { fetchImpl = fetch, now = () => Date.now() } = {}) {
+    Object.assign(this, { store, fetchImpl, now });
+    this.cool = new Map();     // "id|modelo" -> {until, reason, fails}
+    this.blocked = new Map();  // id -> {until, reason}   (chave recusada)
+    this.hits = new Map();     // id -> [timestamps] (limite local por minuto)
+    this.stats = new Map();    // id -> {ok, fail, lastOk, lastError, lastMs}
+    this.log = [];
+  }
+  pairs() {
+    return this.store.providers.filter((p) => p.enabled)
+      .flatMap((p) => p.models.map((model) => ({ p, model })));
+  }
+  order(requested) {
+    const all = this.pairs();
+    if (!requested || requested === "pool-auto") return all;
+    const hit = all.filter((x) => requested === `${x.p.name}/${x.model}` || requested === x.model);
+    if (!hit.length) return all;
+    return this.store.settings.fallbackAoEscolher ? [...hit, ...all.filter((x) => !hit.includes(x))] : hit;
+  }
+  // Devolve o motivo de estar indisponível, ou null se está livre.
+  busy(p, model) {
+    const t = this.now();
+    const b = this.blocked.get(p.id); if (b && b.until > t) return b.reason;
+    const c = this.cool.get(`${p.id}|${model}`); if (c && c.until > t) return c.reason;
+    if (p.rpm > 0) {
+      const h = (this.hits.get(p.id) || []).filter((x) => t - x < 60000);
+      this.hits.set(p.id, h);
+      if (h.length >= p.rpm) return "limite local de chamadas por minuto";
+    }
+    return null;
+  }
+  stat(p) { if (!this.stats.has(p.id)) this.stats.set(p.id, { ok: 0, fail: 0 }); return this.stats.get(p.id); }
+  markOk(p, model, ms) {
+    this.cool.delete(`${p.id}|${model}`);
+    Object.assign(this.stat(p), { lastOk: this.now(), lastMs: ms }); this.stat(p).ok++;
+    this.record(p, model, true, 200, ms, "");
+  }
+  markFail(p, model, e, ms) {
+    const t = this.now(), key = `${p.id}|${model}`, s = e.status;
+    const st = this.stat(p); st.fail++; st.lastError = `${s || "rede"}: ${e.msg}`.slice(0, 160);
+    if (s === 401) this.blocked.set(p.id, { until: t + 600000, reason: "chave recusada (401)" });
+    else if (s === 402 || s === 403) this.cool.set(key, { until: t + 600000, reason: `sem acesso/saldo (${s})`, fails: 1 });
+    else if (s === 429) this.cool.set(key, { until: t + (retryMs(e.retryAfter) || 30000), reason: "limite do provedor (429)", fails: 1 });
+    else if (s === 404) this.cool.set(key, { until: t + 300000, reason: "modelo não encontrado (404)", fails: 1 });
+    else if (s !== 400 && s !== 422) { // 5xx, rede, tempo esgotado: espera cresce 20s, 40s, 80s... até 5 min
+      const fails = (this.cool.get(key)?.fails || 0) + 1;
+      this.cool.set(key, { until: t + Math.min(20000 * 2 ** (fails - 1), 300000), reason: `instável (${s || "rede"})`, fails });
+    }
+    this.record(p, model, false, s, ms, e.msg);
+  }
+  record(p, model, ok, status, ms, msg) {
+    this.log.unshift({ t: this.now(), provider: p.name, model, ok, status, ms, msg: String(msg).slice(0, 160) });
+    this.log.length = Math.min(this.log.length, 200);
+  }
+  async attempt(p, model, body, signal) {
+    const ctl = new AbortController();
+    const onAbort = () => ctl.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => ctl.abort(), p.timeoutMs || 120000);
+    try {
+      const res = await this.fetchImpl(`${p.baseURL.replace(/\/+$/, "")}/chat/completions`, {
+        method: "POST", signal: ctl.signal,
+        headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json", "User-Agent": "pool-bridge/0.1" },
+        body: JSON.stringify({ ...body, model }),
+      });
+      if (!res.ok) return { err: { status: res.status, retryAfter: res.headers.get("retry-after"), msg: (await res.text()).slice(0, 200) } };
+      if (body.stream) {
+        const reader = res.body.getReader();
+        const first = await reader.read();
+        const head = first.value ? dec.decode(first.value.slice(0, 200)) : "";
+        if (first.done || /^\s*data:\s*\{\s*"error"/.test(head)) { reader.cancel().catch(() => {}); return { err: { status: 502, msg: first.done ? "stream vazio" : head.slice(0, 160) } }; }
+        return { stream: { reader, first: first.value, type: res.headers.get("content-type") || "text/event-stream" } };
+      }
+      const text = await res.text();
+      let json; try { json = JSON.parse(text); } catch { return { err: { status: 502, msg: "resposta não é JSON" } }; }
+      if (!json.choices?.length) return { err: { status: 502, msg: json.error?.message || "resposta sem choices" } };
+      return { json };
+    } catch (e) {
+      return { err: { status: 0, msg: ctl.signal.aborted && !signal?.aborted ? "tempo esgotado" : String(e.message || e) } };
+    } finally { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); }
+  }
+  // Tenta em ordem. Se tudo estiver "descansando", força até 3 tentativas ignorando o descanso (só não força chave recusada).
+  async route(body, signal) {
+    const order = this.order(body.model), attempts = [];
+    for (const force of [false, true]) {
+      let tried = 0;
+      for (const { p, model } of order) {
+        if (signal?.aborted || (force && tried >= 3)) break;
+        const why = force ? (this.blocked.get(p.id)?.until > this.now() ? "chave recusada" : null) : this.busy(p, model);
+        if (why) { if (!force) attempts.push({ provider: p.name, model, skip: why }); continue; }
+        tried++;
+        const hits = this.hits.get(p.id) || []; hits.push(this.now()); this.hits.set(p.id, hits);
+        const t0 = this.now(), r = await this.attempt(p, model, body, signal), ms = this.now() - t0;
+        if (!r.err) { this.markOk(p, model, ms); return { ...r, via: { provider: p.name, model } }; }
+        this.markFail(p, model, r.err, ms);
+        attempts.push({ provider: p.name, model, status: r.err.status, msg: r.err.msg.slice(0, 120) });
+      }
+      if (tried || signal?.aborted) break;
+    }
+    const e = new Error("Nenhum provedor respondeu."); e.attempts = attempts; throw e;
+  }
+  async test(p, model) {
+    const t0 = this.now();
+    const r = await this.attempt(p, model, { messages: [{ role: "user", content: "Responda apenas: oi" }], max_tokens: 400 });
+    const ms = this.now() - t0;
+    if (r.err) { this.markFail(p, model, r.err, ms); return { ok: false, ms, status: r.err.status, msg: r.err.msg }; }
+    this.markOk(p, model, ms);
+    return { ok: true, ms, text: (r.json.choices[0].message?.content || "(sem texto, só raciocínio)").slice(0, 80) };
+  }
+  async fetchModels(p) {
+    const res = await this.fetchImpl(`${p.baseURL.replace(/\/+$/, "")}/models`, { headers: { Authorization: `Bearer ${p.apiKey}` }, signal: AbortSignal.timeout(20000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const j = await res.json();
+    return (j.data || []).map((m) => m.id).filter(Boolean);
+  }
+  state(p) {
+    const t = this.now(), b = this.blocked.get(p.id);
+    const cooling = p.models.map((m) => ({ m, c: this.cool.get(`${p.id}|${m}`) })).filter((x) => x.c?.until > t)
+      .map((x) => ({ model: x.m, reason: x.c.reason, seconds: Math.ceil((x.c.until - t) / 1000) }));
+    return { blocked: b?.until > t ? b.reason : null, cooling, ...this.stat(p) };
+  }
+  resetCooldowns() { this.cool.clear(); this.blocked.clear(); }
+}

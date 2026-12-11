@@ -1,0 +1,129 @@
+import http from "node:http";
+import crypto from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Store } from "./store.js";
+import { Pool } from "./pool.js";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const STATIC = { "/": ["index.html", "text/html; charset=utf-8"], "/app.js": ["app.js", "text/javascript; charset=utf-8"], "/style.css": ["style.css", "text/css; charset=utf-8"] };
+const CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
+
+const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
+const mask = (k) => (k.length > 10 ? `${k.slice(0, 3)}…${k.slice(-4)}` : "•••");
+
+// Validação na borda: tudo que o painel manda passa por aqui.
+function clean(b, old) {
+  const e = (m) => Object.assign(new Error(m), { status: 400 });
+  const name = String(b.name ?? old?.name ?? "").trim();
+  if (!/^[\w .-]{1,40}$/u.test(name)) throw e("Nome: 1 a 40 letras, números, espaço, ponto ou hífen.");
+  let baseURL = String(b.baseURL ?? old?.baseURL ?? "").trim().replace(/\/+$/, "");
+  try { if (!/^https?:$/.test(new URL(baseURL).protocol)) throw 0; } catch { throw e("URL inválida (precisa começar com http:// ou https://)."); }
+  const apiKey = String(b.apiKey || old?.apiKey || "").trim();
+  if (!apiKey) throw e("Informe a chave da API.");
+  const models = [...new Set((Array.isArray(b.models) ? b.models : old?.models || []).map((m) => String(m).trim()).filter(Boolean))].slice(0, 200);
+  const rpm = Number(b.rpm ?? old?.rpm ?? 0), timeoutMs = Number(b.timeoutMs ?? old?.timeoutMs ?? 120000);
+  if (!Number.isInteger(rpm) || rpm < 0 || rpm > 10000) throw e("Limite por minuto: número de 0 a 10000 (0 = sem limite).");
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 5000 || timeoutMs > 600000) throw e("Tempo limite: de 5000 a 600000 ms.");
+  return { name, baseURL, apiKey, models, rpm, timeoutMs, enabled: b.enabled ?? old?.enabled ?? true };
+}
+
+export function createServer({ store, pool }) {
+  const fails = new Map(); // ip -> [timestamps] de logins errados
+  const json = (res, code, obj, h = {}) => { res.writeHead(code, { "Content-Type": "application/json", "Cache-Control": "no-store", ...h }); res.end(JSON.stringify(obj)); };
+  const body = (req, max) => new Promise((ok, no) => {
+    let n = 0; const c = [];
+    req.on("data", (d) => { n += d.length; if (n > max) { no(Object.assign(new Error("Corpo grande demais."), { status: 413 })); req.destroy(); } else c.push(d); });
+    req.on("end", () => { try { ok(c.length ? JSON.parse(Buffer.concat(c)) : {}); } catch { no(Object.assign(new Error("JSON inválido."), { status: 400 })); } });
+    req.on("error", no);
+  });
+  const auth = (req, res) => {
+    const ip = req.socket.remoteAddress, t = Date.now();
+    const f = (fails.get(ip) || []).filter((x) => t - x < 60000); fails.set(ip, f);
+    if (f.length >= 10) { json(res, 429, { error: { message: "Muitas tentativas. Aguarde 1 minuto." } }, { "Retry-After": "60" }); return false; }
+    const k = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    if (k && same(k, store.key)) return true;
+    f.push(t); json(res, 401, { error: { message: "Chave inválida." } }); return false;
+  };
+  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, rpm: p.rpm, timeoutMs: p.timeoutMs, enabled: p.enabled, state: pool.state(p) });
+
+  async function chat(req, res) {
+    const b = await body(req, 50 * 1024 * 1024);
+    if (!Array.isArray(b.messages)) return json(res, 400, { error: { message: "Falta 'messages'." } });
+    const ctl = new AbortController(); res.on("close", () => { if (!res.writableEnded) ctl.abort(); });
+    try {
+      const r = await pool.route(b, ctl.signal);
+      const via = { "X-Pool-Provider": r.via.provider, "X-Pool-Model": r.via.model };
+      if (r.json) return json(res, 200, r.json, via);
+      res.writeHead(200, { "Content-Type": r.stream.type, "Cache-Control": "no-cache", ...via });
+      res.write(r.stream.first);
+      res.on("close", () => r.stream.reader.cancel().catch(() => {}));
+      for (;;) { const c = await r.stream.reader.read(); if (c.done) break; res.write(c.value); }
+      res.end();
+    } catch (e) {
+      if (res.headersSent) { res.end(); return; }
+      json(res, 502, { error: { message: e.message, type: "pool_error", attempts: e.attempts || [] } });
+    }
+  }
+
+  async function admin(req, res, url) {
+    const [, , ...seg] = url.pathname.split("/"); // /admin/<recurso>/<id>/<ação>
+    const [rec, id, act] = seg, m = req.method, list = store.providers;
+    const find = () => list.find((p) => p.id === id) || Promise.reject(Object.assign(new Error("Provedor não encontrado."), { status: 404 }));
+    if (rec === "providers" && !id && m === "GET") return json(res, 200, { providers: list.map(view), settings: store.settings });
+    if (rec === "providers" && !id && m === "POST") {
+      const p = { id: crypto.randomUUID(), ...clean(await body(req, 1e6)) }; list.push(p); store.save(); return json(res, 201, view(p));
+    }
+    if (rec === "providers" && id && !act && m === "PUT") { const p = await find(); Object.assign(p, clean(await body(req, 1e6), p)); store.save(); return json(res, 200, view(p)); }
+    if (rec === "providers" && id && !act && m === "DELETE") { const p = await find(); list.splice(list.indexOf(p), 1); store.save(); return json(res, 200, { ok: true }); }
+    if (rec === "providers" && act === "move" && m === "POST") {
+      const p = await find(), i = list.indexOf(p), j = i + (Number((await body(req, 1e4)).dir) < 0 ? -1 : 1);
+      if (j >= 0 && j < list.length) { [list[i], list[j]] = [list[j], list[i]]; store.save(); }
+      return json(res, 200, { ok: true });
+    }
+    if (rec === "providers" && act === "test" && m === "POST") {
+      const p = await find(), model = String((await body(req, 1e4)).model || p.models[0] || "");
+      if (!model) return json(res, 400, { error: { message: "Cadastre ao menos um modelo." } });
+      return json(res, 200, await pool.test(p, model));
+    }
+    if (rec === "providers" && act === "models" && m === "POST") {
+      const p = await find();
+      try { return json(res, 200, { models: await pool.fetchModels(p) }); } catch (e) { return json(res, 502, { error: { message: `Não consegui listar modelos: ${e.message}` } }); }
+    }
+    if (rec === "log" && m === "GET") return json(res, 200, { log: pool.log });
+    if (rec === "reset" && m === "POST") { pool.resetCooldowns(); return json(res, 200, { ok: true }); }
+    if (rec === "settings" && m === "PUT") { store.settings.fallbackAoEscolher = !!(await body(req, 1e4)).fallbackAoEscolher; store.save(); return json(res, 200, store.settings); }
+    json(res, 404, { error: { message: "Rota não encontrada." } });
+  }
+
+  return http.createServer(async (req, res) => {
+    const url = new URL(req.url, "http://x");
+    try {
+      if (req.method === "GET" && STATIC[url.pathname]) {
+        const [f, type] = STATIC[url.pathname];
+        res.writeHead(200, { "Content-Type": type, "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache" });
+        return res.end(fs.readFileSync(path.join(root, "public", f)));
+      }
+      if (url.pathname === "/health") return json(res, 200, { ok: true, providers: store.providers.length });
+      if (!url.pathname.startsWith("/v1/") && !url.pathname.startsWith("/admin/")) return json(res, 404, { error: { message: "Não encontrado." } });
+      if (!auth(req, res)) return;
+      if (url.pathname === "/v1/models" && req.method === "GET") {
+        const ids = ["pool-auto", ...pool.pairs().map((x) => `${x.p.name}/${x.model}`)];
+        return json(res, 200, { object: "list", data: ids.map((id) => ({ id, object: "model", owned_by: "pool" })) });
+      }
+      if (url.pathname === "/v1/chat/completions" && req.method === "POST") return await chat(req, res);
+      if (url.pathname.startsWith("/admin/")) return await admin(req, res, url);
+      json(res, 404, { error: { message: "Rota não encontrada." } });
+    } catch (e) {
+      if (!res.headersSent) json(res, e.status || 500, { error: { message: e.status ? e.message : "Erro interno." } });
+      else res.end();
+    }
+  });
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const store = new Store(process.env.POOL_DATA || path.join(root, "data"));
+  const port = Number(process.env.PORT || 4380), host = process.env.HOST || "127.0.0.1";
+  createServer({ store, pool: new Pool(store) }).listen(port, host, () => console.log(`pool em http://${host}:${port}  (${store.providers.length} provedores)`));
+}
