@@ -16,7 +16,7 @@ function fake(mode) {
     let b = ""; req.on("data", (d) => (b += d)); req.on("end", () => {
       if (req.url === "/v1/models") { res.setHeader("Content-Type", "application/json"); return res.end(JSON.stringify({ data: [{ id: "m1" }, { id: "m2" }] })); }
       const j = JSON.parse(b || "{}");
-      if (mode === "ok") { res.setHeader("Content-Type", "application/json"); return res.end(JSON.stringify({ choices: [{ message: { content: `ok-${j.model}` } }] })); }
+      if (mode === "ok") { res.setHeader("Content-Type", "application/json"); return res.end(JSON.stringify({ choices: [{ message: { content: `ok-${j.model}` } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })); }
       if (mode === "empty") { res.setHeader("Content-Type", "application/json"); return res.end("{}"); }
       if (mode === "stream") { res.setHeader("Content-Type", "text/event-stream"); res.write('data: {"choices":[{"delta":{"content":"a"}}]}\n\n'); return res.end("data: [DONE]\n\n"); }
       res.statusCode = Number(mode); res.end("falhou");
@@ -78,6 +78,29 @@ test("pedido com imagem e pool-visao só usam modelos marcados como visão", asy
   assert.equal((await pool.route({ model: "pool-auto", messages: img })).via.provider, "B");
   assert.equal((await pool.route({ model: "pool-visao", messages: [] })).via.provider, "B");
   assert.equal((await pool.route({ model: "pool-auto", messages: [] })).via.provider, "A");
+});
+test("conta tokens (real e estimado), desconta do saldo informado e persiste", async () => {
+  const a = await fake("ok"), b = await fake("stream");
+  const { pool, store } = mk([prov("A", a), prov("B", b)]);
+  await pool.route({ model: "A/m1", messages: [{ role: "user", content: "oi" }] });
+  assert.equal(store.usage.A.total, 15); assert.equal(store.usage.A.est, 0);
+  const r = await pool.route({ model: "B/m1", stream: true, messages: [{ role: "user", content: "oi oi oi oi" }] });
+  r.finish('data: {"choices":[]}\n\n', 80);   // stream sem usage -> estimado
+  assert.equal(store.usage.B.est, 1); assert.ok(store.usage.B.total > 0);
+  const r2 = await pool.route({ model: "B/m1", stream: true, messages: [] });
+  r2.finish('data: {"usage":{"prompt_tokens":7,"completion_tokens":3,"total_tokens":10}}\n\n', 0);
+  assert.equal(store.usage.B.est, 1); assert.ok(store.usage.B.total >= 10);
+  store.providers[0].quota = { tokens: 1000, asOfTotal: 0 };
+  assert.equal(pool.state(store.providers[0]).remaining, 985); assert.equal(pool.state(store.providers[0]).source, "informado");
+  await new Promise((ok) => setTimeout(ok, 1200));
+  assert.equal(JSON.parse(fs.readFileSync(store.usageFile, "utf8")).A.total, 15);
+});
+test("saldo consultado no provedor (US$ x tokens por US$)", async () => {
+  const s = http.createServer((req, res) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ soft_limit_usd: 59999.5 })); });
+  await new Promise((ok) => s.listen(0, "127.0.0.1", ok)); fakes.push(s);
+  const { pool } = mk([prov("A", s, { saldoAuto: true, tokensPorUsd: 10000 })]);
+  await pool.refreshBalance(pool.store.providers[0]);
+  const st = pool.state(pool.store.providers[0]); assert.equal(st.remaining, 599995000); assert.equal(st.source, "provedor");
 });
 test("servidor: exige chave, entrega stream e mostra o provedor usado", async () => {
   const a = await fake("503"), b = await fake("stream");

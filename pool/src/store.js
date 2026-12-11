@@ -10,6 +10,17 @@ export class Store {
     this.file = path.join(dir, "providers.json");
     this.key = process.env.POOL_KEY || this.loadKey();
     this.data = this.load();
+    this.usageFile = path.join(dir, "usage.json");
+    try { this.usage = JSON.parse(fs.readFileSync(this.usageFile, "utf8")); } catch { this.usage = {}; }
+  }
+  // Consumo por provedor (tokens). Grava com atraso de 1 s para não escrever a cada chamada.
+  saveUsage() {
+    if (this.usageTimer) return;
+    this.usageTimer = setTimeout(() => {
+      this.usageTimer = null;
+      try { const t = this.usageFile + ".tmp"; fs.writeFileSync(t, JSON.stringify(this.usage), { mode: 0o600 }); fs.renameSync(t, this.usageFile); } catch {}
+    }, 1000);
+    this.usageTimer.unref?.();
   }
   loadKey() {
     const f = path.join(this.dir, "key");

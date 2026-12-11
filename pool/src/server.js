@@ -27,7 +27,10 @@ function clean(b, old) {
   if (!Number.isInteger(rpm) || rpm < 0 || rpm > 10000) throw e("Limite por minuto: número de 0 a 10000 (0 = sem limite).");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 5000 || timeoutMs > 600000) throw e("Tempo limite: de 5000 a 600000 ms.");
   const vision = (Array.isArray(b.vision) ? b.vision : old?.vision || []).map((m) => String(m).trim()).filter((m) => models.includes(m));
-  return { name, baseURL, apiKey, models, vision, rpm, timeoutMs, enabled: b.enabled ?? old?.enabled ?? true };
+  const saldoAuto = !!(b.saldoAuto ?? old?.saldoAuto ?? false);
+  const tokensPorUsd = Number(b.tokensPorUsd ?? old?.tokensPorUsd ?? 10000);
+  if (!(tokensPorUsd > 0 && tokensPorUsd <= 1e9)) throw e("Tokens por US$: número maior que 0.");
+  return { name, baseURL, apiKey, models, vision, rpm, timeoutMs, saldoAuto, tokensPorUsd, quota: old?.quota, enabled: b.enabled ?? old?.enabled ?? true };
 }
 
 export function createServer({ store, pool }) {
@@ -47,7 +50,15 @@ export function createServer({ store, pool }) {
     if (k && same(k, store.key)) return true;
     f.push(t); json(res, 401, { error: { message: "Chave inválida." } }); return false;
   };
-  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], rpm: p.rpm, timeoutMs: p.timeoutMs, enabled: p.enabled, state: pool.state(p) });
+  // Saldo que a pessoa informa: guarda o consumo medido naquele momento, para descontar só o que gastar depois.
+  const setSaldo = (p, b) => {
+    if (b.saldo === undefined || b.saldo === "") return;
+    if (b.saldo === null) { delete p.quota; return; }
+    const n = Number(b.saldo);
+    if (!Number.isFinite(n) || n < 0) throw Object.assign(new Error("Saldo: número de tokens (0 ou mais)."), { status: 400 });
+    p.quota = { tokens: Math.round(n), asOfTotal: store.usage[p.id]?.total || 0, at: Date.now() };
+  };
+  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], rpm: p.rpm, timeoutMs: p.timeoutMs, saldoAuto: !!p.saldoAuto, tokensPorUsd: p.tokensPorUsd || 10000, saldoInformado: p.quota?.tokens ?? null, enabled: p.enabled, state: pool.state(p) });
 
   async function chat(req, res) {
     const b = await body(req, 50 * 1024 * 1024);
@@ -60,8 +71,13 @@ export function createServer({ store, pool }) {
       res.writeHead(200, { "Content-Type": r.stream.type, "Cache-Control": "no-cache", ...via });
       res.write(r.stream.first);
       res.on("close", () => r.stream.reader.cancel().catch(() => {}));
-      for (;;) { const c = await r.stream.reader.read(); if (c.done) break; res.write(c.value); }
-      res.end();
+      let tail = "", bytes = 0, done = false;
+      const fim = () => { if (!done) { done = true; r.finish(tail, bytes); } };
+      res.on("close", fim);
+      const dec = new TextDecoder();
+      tail = dec.decode(r.stream.first).slice(-6000); bytes = r.stream.first.length;
+      for (;;) { const c = await r.stream.reader.read(); if (c.done) break; res.write(c.value); bytes += c.value.length; tail = (tail + dec.decode(c.value, { stream: true })).slice(-6000); }
+      res.end(); fim();
     } catch (e) {
       if (res.headersSent) { res.end(); return; }
       json(res, 502, { error: { message: e.message, type: "pool_error", attempts: e.attempts || [] } });
@@ -72,11 +88,11 @@ export function createServer({ store, pool }) {
     const [, , ...seg] = url.pathname.split("/"); // /admin/<recurso>/<id>/<ação>
     const [rec, id, act] = seg, m = req.method, list = store.providers;
     const find = () => list.find((p) => p.id === id) || Promise.reject(Object.assign(new Error("Provedor não encontrado."), { status: 404 }));
-    if (rec === "providers" && !id && m === "GET") return json(res, 200, { providers: list.map(view), settings: store.settings });
+    if (rec === "providers" && !id && m === "GET") { list.forEach((p) => pool.refreshBalance(p)); return json(res, 200, { providers: list.map(view), settings: store.settings }); }
     if (rec === "providers" && !id && m === "POST") {
-      const p = { id: crypto.randomUUID(), ...clean(await body(req, 1e6)) }; list.push(p); store.save(); return json(res, 201, view(p));
+      const b = await body(req, 1e6), p = { id: crypto.randomUUID(), ...clean(b) }; setSaldo(p, b); list.push(p); store.save(); return json(res, 201, view(p));
     }
-    if (rec === "providers" && id && !act && m === "PUT") { const p = await find(); Object.assign(p, clean(await body(req, 1e6), p)); store.save(); return json(res, 200, view(p)); }
+    if (rec === "providers" && id && !act && m === "PUT") { const p = await find(), b = await body(req, 1e6); Object.assign(p, clean(b, p)); setSaldo(p, b); store.save(); pool.bal.delete(p.id); return json(res, 200, view(p)); }
     if (rec === "providers" && id && !act && m === "DELETE") { const p = await find(); list.splice(list.indexOf(p), 1); store.save(); return json(res, 200, { ok: true }); }
     if (rec === "providers" && act === "move" && m === "POST") {
       const p = await find(), i = list.indexOf(p), j = i + (Number((await body(req, 1e4)).dir) < 0 ? -1 : 1);

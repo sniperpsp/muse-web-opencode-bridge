@@ -22,6 +22,11 @@ label { display:block; margin:12px 0 4px; font-size:13px; color:var(--mut); }
 .modal { position:fixed; inset:0; background:#000a; display:flex; align-items:flex-start; justify-content:center; overflow:auto; padding:30px 12px; }
 .box { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:20px; width:100%; max-width:560px; }
 .msg { margin-top:8px; font-size:13px; } .msg.bad { color:var(--bad); } .msg.ok { color:var(--ok); }
+.usage { display:flex; gap:10px; flex-wrap:wrap; align-items:stretch; margin-top:10px; }
+.stat { background:#0d0f14; border:1px solid var(--line); border-radius:10px; padding:8px 12px; min-width:130px; }
+.stat .big { font-size:20px; font-weight:600; } .stat .big.ok { color:var(--ok); } .stat .big.mut { font-size:14px; font-weight:400; color:var(--mut); }
+.bar { flex-basis:100%; height:6px; background:#0d0f14; border-radius:99px; overflow:hidden; } .bar div { height:100%; background:var(--acc); }
+.code { background:#0d0f14; border:1px solid var(--line); border-radius:8px; padding:10px; margin:0; overflow:auto; max-height:240px; font-size:12px; }
 table { width:100%; border-collapse:collapse; font-size:13px; } td, th { text-align:left; padding:5px 8px; border-bottom:1px solid var(--line); }
 .models { max-height:180px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:6px 10px; margin-top:6px; }
 .models label { display:flex; gap:8px; align-items:center; margin:3px 0; color:var(--tx); font-size:14px; } .models input { width:auto; }

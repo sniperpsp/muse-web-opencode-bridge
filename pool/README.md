@@ -15,6 +15,16 @@ cat data/key                        # chave de entrada (painel e clientes)
 - **Modelo específico:** `provedor/modelo` (ou só o id do modelo) vai primeiro; se ele falhar, segue pelos outros (desmarque no painel para não seguir).
 - A resposta traz `X-Pool-Provider` e `X-Pool-Model` com quem respondeu.
 
+## Franquia de tokens
+
+- **Consumido:** o pool soma os tokens de cada chamada (campo `usage` da resposta; se o provedor não informar, estima 4 caracteres por token e conta como "estimado"). Fica em `data/usage.json` e sobrevive a reinício.
+- **Restante:** vem de uma de duas fontes, mostrada no painel: (1) o saldo que o próprio provedor informa (serviços estilo New-API, como o bansos.gratis, em `/dashboard/billing/subscription`; marque "Consultar o saldo no provedor" e ajuste os tokens por US$); (2) o saldo que você digita, menos o que o pool medir depois disso.
+- O topo do painel soma o restante e o consumido de todos os provedores.
+
+## Usar em outras plataformas
+
+No fim do painel, "Usar em outras plataformas" mostra o JSON pronto (OpenCode e genérico), as variáveis de ambiente e um `curl`, sempre com a lista de modelos atual. Há "Copiar com a chave", "Copiar sem a chave" e "Baixar".
+
 ## Como o fallback decide
 
 | O que aconteceu | O que o pool faz |

@@ -1,6 +1,12 @@
 // Núcleo: escolhe o próximo provedor/modelo, chama e, se falhar, passa para o seguinte.
 // Falhas viram "descanso" (cooldown) para não bater de novo num provedor que acabou de cair.
 const dec = new TextDecoder();
+// Pega o último objeto "usage" no final de um stream SSE (só existe se o cliente pediu include_usage).
+function lastUsage(tail) {
+  let u = null;
+  for (const m of String(tail).matchAll(/"usage"\s*:\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})/g)) { try { u = JSON.parse(m[1]); } catch {} }
+  return u;
+}
 const retryMs = (h) => { const n = Number(h); return Number.isFinite(n) && n > 0 ? Math.min(n * 1000, 600000) : 0; };
 
 export class Pool {
@@ -11,6 +17,7 @@ export class Pool {
     this.hits = new Map();     // id -> [timestamps] (limite local por minuto)
     this.stats = new Map();    // id -> {ok, fail, lastOk, lastError, lastMs}
     this.log = [];
+    this.bal = new Map();      // id -> saldo consultado no provedor {at, usd, tokens}
   }
   pairs() {
     return this.store.providers.filter((p) => p.enabled)
@@ -61,6 +68,29 @@ export class Pool {
     }
     this.record(p, model, false, s, ms, e.msg);
   }
+  // Conta tokens: usa o "usage" que o provedor devolve; se não vier, estima (4 caracteres ~ 1 token) e marca como estimado.
+  account(p, model, usage, inChars, outChars) {
+    const u = (this.store.usage[p.id] ||= { prompt: 0, completion: 0, total: 0, calls: 0, est: 0, byModel: {}, since: this.now() });
+    let pt, ct, est = false;
+    if (usage && (usage.total_tokens || usage.prompt_tokens)) { pt = Number(usage.prompt_tokens) || 0; ct = Number(usage.completion_tokens) || Math.max(0, (Number(usage.total_tokens) || 0) - pt); }
+    else { pt = Math.ceil(inChars / 4); ct = Math.ceil(outChars / 4); est = true; }
+    u.prompt += pt; u.completion += ct; u.total += pt + ct; u.calls++; if (est) u.est++;
+    const m = (u.byModel[model] ||= { total: 0, calls: 0 }); m.total += pt + ct; m.calls++;
+    this.store.saveUsage();
+  }
+  // Saldo informado pelo próprio provedor (estilo New-API: /dashboard/billing/subscription, em US$ x tokens por US$).
+  async refreshBalance(p) {
+    if (!p.saldoAuto) return;
+    const t = this.now(), c = this.bal.get(p.id);
+    if (c && t - c.at < 60000) return;
+    this.bal.set(p.id, { ...c, at: t });
+    try {
+      const res = await this.fetchImpl(`${p.baseURL.replace(/\/+$/, "")}/dashboard/billing/subscription`, { headers: { Authorization: `Bearer ${p.apiKey}` }, signal: AbortSignal.timeout(15000) });
+      const j = await res.json(), usd = Number(j.soft_limit_usd ?? j.hard_limit_usd);
+      if (!res.ok || !Number.isFinite(usd)) throw new Error("sem saldo na resposta");
+      this.bal.set(p.id, { at: t, usd, tokens: Math.round(usd * (p.tokensPorUsd || 10000)) });
+    } catch (e) { this.bal.set(p.id, { ...this.bal.get(p.id), at: t, error: String(e.message || e).slice(0, 80) }); }
+  }
   record(p, model, ok, status, ms, msg) {
     this.log.unshift({ t: this.now(), provider: p.name, model, ok, status, ms, msg: String(msg).slice(0, 160) });
     this.log.length = Math.min(this.log.length, 200);
@@ -104,7 +134,14 @@ export class Pool {
         tried++;
         const hits = this.hits.get(p.id) || []; hits.push(this.now()); this.hits.set(p.id, hits);
         const t0 = this.now(), r = await this.attempt(p, model, body, signal), ms = this.now() - t0;
-        if (!r.err) { this.markOk(p, model, ms); return { ...r, via: { provider: p.name, model } }; }
+        if (!r.err) {
+          this.markOk(p, model, ms);
+          const inChars = JSON.stringify(body.messages || []).length;
+          const finish = r.json ? () => this.account(p, model, r.json.usage, inChars, JSON.stringify(r.json.choices).length)
+            : (tail, bytes) => this.account(p, model, lastUsage(tail), inChars, bytes);
+          if (r.json) finish();
+          return { ...r, finish, via: { provider: p.name, model } };
+        }
         this.markFail(p, model, r.err, ms);
         attempts.push({ provider: p.name, model, status: r.err.status, msg: r.err.msg.slice(0, 120) });
       }
@@ -130,7 +167,12 @@ export class Pool {
     const t = this.now(), b = this.blocked.get(p.id);
     const cooling = p.models.map((m) => ({ m, c: this.cool.get(`${p.id}|${m}`) })).filter((x) => x.c?.until > t)
       .map((x) => ({ model: x.m, reason: x.c.reason, seconds: Math.ceil((x.c.until - t) / 1000) }));
-    return { blocked: b?.until > t ? b.reason : null, cooling, ...this.stat(p) };
+    const used = this.store.usage[p.id] || { prompt: 0, completion: 0, total: 0, calls: 0, est: 0, byModel: {} };
+    const bal = this.bal.get(p.id);
+    let remaining = null, source = null;
+    if (p.saldoAuto && bal?.tokens != null) { remaining = bal.tokens; source = "provedor"; }
+    else if (p.quota) { remaining = Math.max(0, p.quota.tokens - (used.total - p.quota.asOfTotal)); source = "informado"; }
+    return { blocked: b?.until > t ? b.reason : null, cooling, ...this.stat(p), used, remaining, source, balanceError: p.saldoAuto ? bal?.error || null : null };
   }
   resetCooldowns() { this.cool.clear(); this.blocked.clear(); }
 }
