@@ -112,7 +112,7 @@ async function render() {
   const logBox = h("div", {}, await logTable().catch(() => h("div", { class: "mut" }, "sem registros")));
   $app.replaceChildren(head, h("div", { class: "row", style: "margin-top:18px" }, h("h2", { class: "grow" }, "Provedores (ordem de prioridade)"),
     h("button", { onclick: async () => { await api("/admin/reset", "POST"); await load(); } }, "Zerar descansos"), h("button", { class: "pri", onclick: () => form() }, "+ Adicionar")),
-    data.providers.length ? data.providers.map(card) : h("p", { class: "mut" }, "Nenhum provedor ainda. Clique em “Adicionar”."),
+    ...(data.providers.length ? data.providers.map(card) : [h("p", { class: "mut" }, "Nenhum provedor ainda. Clique em “Adicionar”.")]),
     h("h2", {}, "Últimas chamadas"), logBox);
 }
 

@@ -12,6 +12,7 @@ h1 { font-size:22px; margin:0 0 4px; } h2 { font-size:16px; margin:28px 0 10px; 
 button { background:#272b38; color:var(--tx); border:1px solid var(--line); border-radius:8px; padding:6px 12px; cursor:pointer; font:inherit; }
 button:hover { border-color:var(--acc); } button.pri { background:var(--acc); border-color:var(--acc); color:#0b0d12; font-weight:600; }
 button.del:hover { border-color:var(--bad); color:var(--bad); } button:disabled { opacity:.5; cursor:wait; }
+input[type=checkbox] { width:auto; }
 input, textarea { width:100%; background:#0d0f14; color:var(--tx); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; }
 input:focus, textarea:focus { outline:none; border-color:var(--acc); }
 label { display:block; margin:12px 0 4px; font-size:13px; color:var(--mut); }
