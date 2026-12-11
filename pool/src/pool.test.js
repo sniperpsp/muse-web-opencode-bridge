@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { Store } from "./store.js";
 import { Pool } from "./pool.js";
+import { stripThink, ThinkFilter } from "./pool.js";
 import { createServer } from "./server.js";
 
 // Provedor falso: responde conforme o "modo" (ok, 503, 429, 401, vazio, stream).
@@ -115,4 +116,10 @@ test("servidor: exige chave, entrega stream e mostra o provedor usado", async ()
   assert.ok(!JSON.stringify(list).includes("sk-teste-1234567890"), "a chave nunca sai pela API do painel");
   const bad = await fetch(`${base}/admin/providers`, { method: "POST", headers: h, body: JSON.stringify({ name: "x", baseURL: "ftp://x", apiKey: "k" }) });
   assert.equal(bad.status, 400);
+});
+
+test("remove <think> do texto, mesmo partido entre chunks", () => {
+  assert.equal(stripThink("<think>pensando\n</think>\n\nBom dia!"), "Bom dia!");
+  const f = new ThinkFilter(), o = ["<thi", "nk>x</th", "ink>\n\nOl", "á"].map((c) => f.feed(c)).join("");
+  assert.equal(o, "Olá");
 });

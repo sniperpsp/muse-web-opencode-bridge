@@ -1,6 +1,24 @@
 // Núcleo: escolhe o próximo provedor/modelo, chama e, se falhar, passa para o seguinte.
 // Falhas viram "descanso" (cooldown) para não bater de novo num provedor que acabou de cair.
 const dec = new TextDecoder();
+// Remove o raciocínio <think>...</think> que alguns provedores misturam ao texto. Aceita tags partidas entre chunks.
+export class ThinkFilter {
+  constructor() { this.inThink = false; this.carry = ""; this.trim = false; }
+  feed(s, last = false) {
+    s = this.carry + s; this.carry = ""; let out = "";
+    for (;;) {
+      const tag = this.inThink ? "</think>" : "<think>", i = s.indexOf(tag);
+      if (i >= 0) { if (!this.inThink) out += s.slice(0, i); s = s.slice(i + tag.length); if (this.inThink) this.trim = true; this.inThink = !this.inThink; continue; }
+      let k = 0; if (!last) for (let n = Math.min(tag.length - 1, s.length); n > 0; n--) if (tag.startsWith(s.slice(-n))) { k = n; break; }
+      this.carry = s.slice(s.length - k); if (!this.inThink) out += s.slice(0, s.length - k);
+      break;
+    }
+    if (this.trim && out) { out = out.replace(/^\s+/, ""); if (out) this.trim = false; }
+    return out;
+  }
+}
+export const stripThink = (t) => new ThinkFilter().feed(t, true);
+
 // Pega o último objeto "usage" no final de um stream SSE (só existe se o cliente pediu include_usage).
 function lastUsage(tail) {
   let u = null;
@@ -117,6 +135,7 @@ export class Pool {
       const text = await res.text();
       let json; try { json = JSON.parse(text); } catch { return { err: { status: 502, msg: "resposta não é JSON" } }; }
       if (!json.choices?.length) return { err: { status: 502, msg: json.error?.message || "resposta sem choices" } };
+      for (const c of json.choices) if (typeof c.message?.content === "string" && c.message.content.includes("<think>")) c.message.content = stripThink(c.message.content);
       return { json };
     } catch (e) {
       return { err: { status: 0, msg: ctl.signal.aborted && !signal?.aborted ? "tempo esgotado" : String(e.message || e) } };

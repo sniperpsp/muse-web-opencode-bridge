@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Store } from "./store.js";
-import { Pool } from "./pool.js";
+import { Pool, ThinkFilter } from "./pool.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STATIC = { "/": ["index.html", "text/html; charset=utf-8"], "/app.js": ["app.js", "text/javascript; charset=utf-8"], "/style.css": ["style.css", "text/css; charset=utf-8"] };
@@ -69,14 +69,21 @@ export function createServer({ store, pool }) {
       const via = { "X-Pool-Provider": r.via.provider, "X-Pool-Model": r.via.model };
       if (r.json) return json(res, 200, r.json, via);
       res.writeHead(200, { "Content-Type": r.stream.type, "Cache-Control": "no-cache", ...via });
-      res.write(r.stream.first);
       res.on("close", () => r.stream.reader.cancel().catch(() => {}));
-      let tail = "", bytes = 0, done = false;
+      let tail = "", bytes = 0, done = false, buf = "";
       const fim = () => { if (!done) { done = true; r.finish(tail, bytes); } };
       res.on("close", fim);
-      const dec = new TextDecoder();
-      tail = dec.decode(r.stream.first).slice(-6000); bytes = r.stream.first.length;
-      for (;;) { const c = await r.stream.reader.read(); if (c.done) break; res.write(c.value); bytes += c.value.length; tail = (tail + dec.decode(c.value, { stream: true })).slice(-6000); }
+      const dec = new TextDecoder(), tf = new ThinkFilter();
+      // Reescreve linha a linha: tira o <think> do delta.content; o resto passa igual.
+      const line = (l) => {
+        const m = /^data:\s*(\{.*\})\s*$/.exec(l);
+        if (m) { try { const j = JSON.parse(m[1]), d = j.choices?.[0]?.delta; if (typeof d?.content === "string") { d.content = tf.feed(d.content); if (!d.content && !d.role && !j.choices[0].finish_reason && !j.usage) return ""; l = "data: " + JSON.stringify(j); } } catch {} }
+        return l + "\n";
+      };
+      const push = (chunk) => { bytes += chunk.length; const t = dec.decode(chunk, { stream: true }); tail = (tail + t).slice(-6000); buf += t; const ls = buf.split("\n"); buf = ls.pop(); for (const l of ls) res.write(line(l.replace(/\r$/, ""))); };
+      push(r.stream.first);
+      for (;;) { const c = await r.stream.reader.read(); if (c.done) break; push(c.value); }
+      if (buf) res.write(line(buf));
       res.end(); fim();
     } catch (e) {
       if (res.headersSent) { res.end(); return; }
