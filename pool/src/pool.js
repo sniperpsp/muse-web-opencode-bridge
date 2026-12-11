@@ -34,7 +34,7 @@ export class Pool {
     this.blocked = new Map();  // id -> {until, reason}   (chave recusada)
     this.hits = new Map();     // id -> [timestamps] (limite local por minuto)
     this.stats = new Map();    // id -> {ok, fail, lastOk, lastError, lastMs}
-    this.log = [];
+    this.log = store.log;      // mesmo array do Store (persistido em data/log.json)
     this.bal = new Map();      // id -> saldo consultado no provedor {at, usd, tokens}
   }
   pairs() {
@@ -112,6 +112,7 @@ export class Pool {
   record(p, model, ok, status, ms, msg) {
     this.log.unshift({ t: this.now(), provider: p.name, model, ok, status, ms, msg: String(msg).slice(0, 160) });
     this.log.length = Math.min(this.log.length, 200);
+    this.store.saveLog();
   }
   async attempt(p, model, body, signal) {
     const ctl = new AbortController();

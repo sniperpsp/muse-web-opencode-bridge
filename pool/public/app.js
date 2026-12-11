@@ -40,9 +40,10 @@ function stateOf(p) {
   if (s.blocked) return ["bad", s.blocked];
   if (s.cooling.length >= Math.max(1, p.models.length)) return ["warn", "em descanso"];
   if (s.lastError && (!s.lastOk || s.lastOk < 1)) return ["bad", s.lastError];
-  return s.ok ? ["ok", "funcionando"] : ["", "ainda não usado"];
+  return s.ok ? ["ok", "funcionando"] : p.state.used.calls ? ["", "sem chamadas desde o reinício"] : ["", "nunca usado"];
 }
 
+const openCards = new Set();
 function card(p, i) {
   const [cls, label] = stateOf(p), out = h("div", { class: "msg" });
   const btn = (txt, fn, c = "") => h("button", { class: c, onclick: async (e) => { e.target.disabled = true; try { await fn(); } catch (x) { out.className = "msg bad"; out.textContent = x.message; } e.target.disabled = false; } }, txt);
@@ -51,14 +52,20 @@ function card(p, i) {
     out.className = "msg " + (r.ok ? "ok" : "bad"); out.textContent = r.ok ? `Respondeu em ${(r.ms / 1000).toFixed(1)} s: ${r.text}` : `Falhou (${r.status || "rede"}): ${r.msg}`;
     setTimeout(load, 1500);
   });
-  return h("div", { class: "card st-" + (cls || "idle") + (p.enabled ? "" : " off") },
-    h("div", { class: "row" }, h("span", { class: "dot " + cls }), h("b", {}, `${i + 1}. ${p.name}`), h("span", { class: "mut grow" }, `${label} · ${p.baseURL}`),
-      btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }, "ic"), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }, "ic"),
-      test, btn("Editar", async () => form(p)), btn("Apagar", async () => { if (confirm(`Apagar "${p.name}"?`)) { await api(`/admin/providers/${p.id}`, "DELETE"); await load(); } }, "del")),
+  const u = p.state.used, rem = p.state.remaining, shown = p.models.slice(0, 3), isOpen = openCards.has(p.id);
+  const body = h("div", { class: "pbody", hidden: !isOpen },
+    h("div", { class: "mut url" }, p.baseURL),
     h("div", { class: "chips" }, p.models.length ? p.models.map((m) => { const c = p.state.cooling.find((x) => x.model === m); return h("span", { class: "chip" + (c ? " cool" : ""), title: c ? `${c.reason} — volta em ${c.seconds}s` : "" }, c ? `${m} (${c.seconds}s)` : m); }) : h("span", { class: "mut" }, "nenhum modelo cadastrado")),
     usageRow(p),
-    h("div", { class: "mut", style: "font-size:12px;margin-top:8px" }, `chave ${p.keyMask} · ${p.rpm ? p.rpm + " chamadas/min" : "sem limite local"} · ok ${p.state.ok} / falhas ${p.state.fail} · último sucesso ${ago(p.state.lastOk)}${p.state.lastError ? " · último erro: " + p.state.lastError : ""}`),
-    out);
+    h("div", { class: "mut foot" }, `chave ${p.keyMask} · ${p.rpm ? p.rpm + " chamadas/min" : "sem limite local"} · ok ${p.state.ok} / falhas ${p.state.fail} · último sucesso ${ago(p.state.lastOk)}${p.state.lastError ? " · último erro: " + p.state.lastError : ""}`),
+    h("div", { class: "row", style: "margin-top:12px" }, btn("Apagar provedor", async () => { if (confirm(`Apagar "${p.name}"?`)) { await api(`/admin/providers/${p.id}`, "DELETE"); await load(); } }, "del")));
+  const tog = h("button", { class: "ic chev" + (isOpen ? " open" : ""), title: "Mostrar detalhes", onclick: (e) => { body.hidden = !body.hidden; e.currentTarget.classList.toggle("open", !body.hidden); body.hidden ? openCards.delete(p.id) : openCards.add(p.id); } }, "›");
+  return h("div", { class: "card st-" + (cls || "idle") + (p.enabled ? "" : " off") },
+    h("div", { class: "phead" }, tog, h("div", { class: "pname" }, h("b", {}, `${i + 1}. ${p.name}`), h("span", { class: "pill " + (cls || "idle") }, label)),
+      h("div", { class: "pmet" }, h("span", {}, h("i", {}, "Restante"), h("b", { class: rem == null ? "mut" : "ok" }, rem == null ? "—" : num(rem))), h("span", {}, h("i", {}, "Consumido"), h("b", {}, num(u.total))), h("span", {}, h("i", {}, "Chamadas"), h("b", {}, String(u.calls)))),
+      h("div", { class: "row pact" }, btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }, "ic"), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }, "ic"), test, btn("Editar", async () => form(p)))),
+    h("div", { class: "chips mini" }, shown.map((m) => h("span", { class: "chip" }, m)), p.models.length > 3 ? h("span", { class: "chip more" }, `+${p.models.length - 3}`) : null),
+    body, out);
 }
 
 function form(p) {
@@ -105,9 +112,12 @@ function form(p) {
 }
 
 async function logTable() {
-  const { log } = await api("/admin/log");
-  return h("table", {}, h("tr", {}, ["Quando", "Provedor", "Modelo", "Resultado", "Tempo"].map((t) => h("th", {}, t))),
-    log.slice(0, 25).map((l) => h("tr", {}, h("td", {}, ago(l.t)), h("td", {}, l.provider), h("td", {}, l.model), h("td", { style: `color:var(--${l.ok ? "ok" : "bad"})` }, l.ok ? "ok" : `${l.status || "rede"} ${l.msg}`), h("td", {}, `${(l.ms / 1000).toFixed(1)} s`))));
+  const { log } = await api("/admin/log"), okN = log.filter((l) => l.ok).length, avg = okN ? log.filter((l) => l.ok).reduce((a, l) => a + l.ms, 0) / okN / 1000 : null;
+  const sum = h("div", { class: "usage lsum" }, stat("Chamadas registradas", String(log.length), "as últimas 200, guardadas em disco"),
+    stat("Taxa de sucesso", log.length ? Math.round((okN / log.length) * 100) + "%" : "—", "", log.length && okN / log.length > 0.8 ? "ok" : ""), stat("Tempo médio (sucesso)", avg == null ? "—" : avg.toFixed(1).replace(".", ",") + " s"));
+  const rows = log.slice(0, 60).map((l) => h("tr", {}, h("td", { title: new Date(l.t).toLocaleString("pt-BR") }, ago(l.t)), h("td", {}, h("b", {}, l.provider)), h("td", { class: "mono" }, l.model),
+    h("td", {}, h("span", { class: "pill " + (l.ok ? "ok" : "bad"), title: l.ok ? "" : l.msg }, l.ok ? "ok" : `erro ${l.status || "rede"}`), l.ok ? null : h("span", { class: "mut lmsg" }, " " + l.msg)), h("td", {}, `${(l.ms / 1000).toFixed(1)} s`)));
+  return h("div", {}, sum, h("div", { class: "tbl" }, h("table", {}, h("thead", {}, h("tr", {}, ["Quando", "Provedor", "Modelo", "Resultado", "Tempo"].map((t) => h("th", {}, t)))), h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colSpan: 5, class: "mut" }, "Nenhuma chamada ainda."))))));
 }
 
 async function render() {
@@ -121,10 +131,10 @@ async function render() {
       h("span", { class: "mut" }, "Modelos:"), h("code", {}, "pool-auto"), h("code", {}, "pool-visao"), h("span", { class: "mut" }, "Chave:"), h("button", { onclick: (e) => copy(key, e.target) }, "Copiar chave")),
     h("label", { style: "display:flex;gap:8px;align-items:center;color:var(--tx)" }, fb, "Se eu escolher um modelo específico e ele falhar, usar os outros"));
   const logBox = h("div", {}, await logTable().catch(() => h("div", { class: "mut" }, "sem registros")));
-  $app.replaceChildren(head, summary(), h("div", { class: "row", style: "margin-top:18px" }, h("h2", { class: "grow" }, "Provedores (ordem de prioridade)"),
+  $app.replaceChildren(head, summary(), h("h2", {}, "Últimas chamadas"), logBox, h("div", { class: "row", style: "margin-top:18px" }, h("h2", { class: "grow" }, "Provedores (ordem de prioridade)"),
     h("button", { onclick: async () => { await api("/admin/reset", "POST"); await load(); } }, "Zerar descansos"), h("button", { class: "pri", onclick: () => form() }, "+ Adicionar")),
     ...(data.providers.length ? data.providers.map(card) : [h("p", { class: "mut" }, "Nenhum provedor ainda. Clique em “Adicionar”.")]),
-    connect(), h("h2", {}, "Últimas chamadas"), logBox);
+    connect());
 }
 
 // ---- consumo e saldo ----

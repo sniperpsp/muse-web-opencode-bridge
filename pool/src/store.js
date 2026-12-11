@@ -12,6 +12,18 @@ export class Store {
     this.data = this.load();
     this.usageFile = path.join(dir, "usage.json");
     try { this.usage = JSON.parse(fs.readFileSync(this.usageFile, "utf8")); } catch { this.usage = {}; }
+    this.logFile = path.join(dir, "log.json");
+    try { this.log = JSON.parse(fs.readFileSync(this.logFile, "utf8")); } catch { this.log = []; }
+    if (!Array.isArray(this.log)) this.log = [];
+  }
+  // Histórico das últimas chamadas: sobrevive a reinício. Mesmo atraso de 1 s.
+  saveLog() {
+    if (this.logTimer) return;
+    this.logTimer = setTimeout(() => {
+      this.logTimer = null;
+      try { const t = this.logFile + ".tmp"; fs.writeFileSync(t, JSON.stringify(this.log), { mode: 0o600 }); fs.renameSync(t, this.logFile); } catch {}
+    }, 1000);
+    this.logTimer.unref?.();
   }
   // Consumo por provedor (tokens). Grava com atraso de 1 s para não escrever a cada chamada.
   saveUsage() {
