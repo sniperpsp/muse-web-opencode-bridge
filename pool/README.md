@@ -11,6 +11,7 @@ cat data/key                        # chave de entrada (painel e clientes)
 
 - **Painel:** abra `http://127.0.0.1:4380`, entre com a chave de `data/key` e clique em **+ Adicionar**. Dá para **Buscar modelos do provedor**, **Testar**, mudar a ordem (↑ ↓), ligar/desligar e ver as últimas chamadas.
 - **Cliente (OpenCode, curl...):** base URL `http://127.0.0.1:4380/v1`, chave = a de `data/key`, modelo `pool-auto`. `GET /v1/models` lista `pool-auto` e cada `provedor/modelo`.
+- **Imagens:** em cada provedor, o campo "Modelos que leem imagem" marca quais modelos enxergam. Um pedido com imagem no `pool-auto`, ou o modelo `pool-visao`, usa só esses (se nenhum estiver marcado, usa todos).
 - **Modelo específico:** `provedor/modelo` (ou só o id do modelo) vai primeiro; se ele falhar, segue pelos outros (desmarque no painel para não seguir).
 - A resposta traz `X-Pool-Provider` e `X-Pool-Model` com quem respondeu.
 

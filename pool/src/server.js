@@ -26,7 +26,8 @@ function clean(b, old) {
   const rpm = Number(b.rpm ?? old?.rpm ?? 0), timeoutMs = Number(b.timeoutMs ?? old?.timeoutMs ?? 120000);
   if (!Number.isInteger(rpm) || rpm < 0 || rpm > 10000) throw e("Limite por minuto: número de 0 a 10000 (0 = sem limite).");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 5000 || timeoutMs > 600000) throw e("Tempo limite: de 5000 a 600000 ms.");
-  return { name, baseURL, apiKey, models, rpm, timeoutMs, enabled: b.enabled ?? old?.enabled ?? true };
+  const vision = (Array.isArray(b.vision) ? b.vision : old?.vision || []).map((m) => String(m).trim()).filter((m) => models.includes(m));
+  return { name, baseURL, apiKey, models, vision, rpm, timeoutMs, enabled: b.enabled ?? old?.enabled ?? true };
 }
 
 export function createServer({ store, pool }) {
@@ -46,7 +47,7 @@ export function createServer({ store, pool }) {
     if (k && same(k, store.key)) return true;
     f.push(t); json(res, 401, { error: { message: "Chave inválida." } }); return false;
   };
-  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, rpm: p.rpm, timeoutMs: p.timeoutMs, enabled: p.enabled, state: pool.state(p) });
+  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], rpm: p.rpm, timeoutMs: p.timeoutMs, enabled: p.enabled, state: pool.state(p) });
 
   async function chat(req, res) {
     const b = await body(req, 50 * 1024 * 1024);
@@ -109,7 +110,7 @@ export function createServer({ store, pool }) {
       if (!url.pathname.startsWith("/v1/") && !url.pathname.startsWith("/admin/")) return json(res, 404, { error: { message: "Não encontrado." } });
       if (!auth(req, res)) return;
       if (url.pathname === "/v1/models" && req.method === "GET") {
-        const ids = ["pool-auto", ...pool.pairs().map((x) => `${x.p.name}/${x.model}`)];
+        const ids = ["pool-auto", "pool-visao", ...pool.pairs().map((x) => `${x.p.name}/${x.model}`)];
         return json(res, 200, { object: "list", data: ids.map((id) => ({ id, object: "model", owned_by: "pool" })) });
       }
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") return await chat(req, res);

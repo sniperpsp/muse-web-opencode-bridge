@@ -62,6 +62,7 @@ function form(p) {
     apiKey: h("input", { type: "password", placeholder: p ? `${p.keyMask} (deixe vazio para manter)` : "sk-...", autocomplete: "off" }),
     rpm: h("input", { type: "number", min: 0, value: p?.rpm ?? 0 }), timeoutMs: h("input", { type: "number", min: 5000, value: p?.timeoutMs ?? 120000 }) };
   const models = h("textarea", { rows: 4, placeholder: "um modelo por linha" }, (p?.models || []).join("\n"));
+  const vision = h("textarea", { rows: 2, placeholder: "os que leem imagem, um por linha (opcional)" }, (p?.vision || []).join("\n"));
   const list = h("div", { class: "models", hidden: true }), msg = h("div", { class: "msg" });
   const fetchBtn = h("button", { onclick: async (e) => {
     e.target.disabled = true; msg.className = "msg"; msg.textContent = "Buscando...";
@@ -77,7 +78,7 @@ function form(p) {
     e.target.disabled = false;
   } }, "Buscar modelos do provedor");
   async function save(keep) {
-    const body = { name: f.name.value, baseURL: f.baseURL.value, rpm: Number(f.rpm.value), timeoutMs: Number(f.timeoutMs.value), models: models.value.split("\n") };
+    const body = { name: f.name.value, baseURL: f.baseURL.value, rpm: Number(f.rpm.value), timeoutMs: Number(f.timeoutMs.value), models: models.value.split("\n"), vision: vision.value.split("\n") };
     if (f.apiKey.value) body.apiKey = f.apiKey.value;
     const saved = await api(p?.id ? `/admin/providers/${p.id}` : "/admin/providers", p?.id ? "PUT" : "POST", body);
     f.apiKey.value = ""; if (!keep) { modal.remove(); await load(); } return saved;
@@ -85,7 +86,7 @@ function form(p) {
   const modal = h("div", { class: "modal" }, h("div", { class: "box" },
     h("h1", {}, p ? "Editar provedor" : "Novo provedor"),
     h("label", {}, "Nome (aparece como nome/modelo)"), f.name, h("label", {}, "URL base (a que termina em /v1)"), f.baseURL, h("label", {}, "Chave da API"), f.apiKey,
-    h("label", {}, "Modelos"), models, h("div", { style: "margin-top:8px" }, fetchBtn), list,
+    h("label", {}, "Modelos"), models, h("div", { style: "margin-top:8px" }, fetchBtn), list, h("label", {}, "Modelos que leem imagem (entram no pool-visao e nos pedidos com imagem)"), vision,
     h("div", { class: "row" }, h("div", { class: "grow" }, h("label", {}, "Limite por minuto (0 = sem)"), f.rpm), h("div", { class: "grow" }, h("label", {}, "Tempo limite (ms)"), f.timeoutMs)),
     msg, h("div", { class: "row", style: "margin-top:16px;justify-content:flex-end" }, h("button", { onclick: () => modal.remove() }, "Cancelar"),
       h("button", { class: "pri", onclick: async () => { try { await save(); } catch (x) { msg.className = "msg bad"; msg.textContent = x.message; } } }, "Salvar"))));
@@ -106,7 +107,7 @@ async function render() {
   const head = h("div", { class: "card" }, h("h1", {}, "Pool de APIs"),
     h("p", { class: "mut" }, "Uma saída só: se um provedor falhar, a chamada vai para o próximo da lista (de cima para baixo)."),
     h("div", { class: "row" }, h("span", { class: "mut" }, "URL:"), h("code", {}, url), h("button", { onclick: (e) => copy(url, e.target) }, "Copiar"),
-      h("span", { class: "mut" }, "Modelo:"), h("code", {}, "pool-auto"), h("span", { class: "mut" }, "Chave:"), h("button", { onclick: (e) => copy(key, e.target) }, "Copiar chave")),
+      h("span", { class: "mut" }, "Modelos:"), h("code", {}, "pool-auto"), h("code", {}, "pool-visao"), h("span", { class: "mut" }, "Chave:"), h("button", { onclick: (e) => copy(key, e.target) }, "Copiar chave")),
     h("label", { style: "display:flex;gap:8px;align-items:center;color:var(--tx)" }, fb, "Se eu escolher um modelo específico e ele falhar, usar os outros"));
   const logBox = h("div", {}, await logTable().catch(() => h("div", { class: "mut" }, "sem registros")));
   $app.replaceChildren(head, h("div", { class: "row", style: "margin-top:18px" }, h("h2", { class: "grow" }, "Provedores (ordem de prioridade)"),

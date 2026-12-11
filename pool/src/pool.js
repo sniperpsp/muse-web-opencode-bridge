@@ -16,9 +16,16 @@ export class Pool {
     return this.store.providers.filter((p) => p.enabled)
       .flatMap((p) => p.models.map((model) => ({ p, model })));
   }
-  order(requested) {
-    const all = this.pairs();
-    if (!requested || requested === "pool-auto") return all;
+  // Pedido com imagem, ou modelo "pool-visao": só vão modelos marcados como "lê imagem".
+  // Se nenhum estiver marcado/ligado, usa todos (melhor tentar do que recusar).
+  order(requested, body) {
+    let all = this.pairs();
+    const temImagem = (body?.messages || []).some((m) => Array.isArray(m.content) && m.content.some((c) => c?.type === "image_url" || c?.type === "image"));
+    if (requested === "pool-visao" || temImagem) {
+      const v = all.filter((x) => x.p.vision?.includes(x.model));
+      if (v.length) all = v;
+    }
+    if (!requested || requested === "pool-auto" || requested === "pool-visao") return all;
     const hit = all.filter((x) => requested === `${x.p.name}/${x.model}` || requested === x.model);
     if (!hit.length) return all;
     return this.store.settings.fallbackAoEscolher ? [...hit, ...all.filter((x) => !hit.includes(x))] : hit;
@@ -87,7 +94,7 @@ export class Pool {
   }
   // Tenta em ordem. Se tudo estiver "descansando", força até 3 tentativas ignorando o descanso (só não força chave recusada).
   async route(body, signal) {
-    const order = this.order(body.model), attempts = [];
+    const order = this.order(body.model, body), attempts = [];
     for (const force of [false, true]) {
       let tried = 0;
       for (const { p, model } of order) {

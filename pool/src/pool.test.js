@@ -71,6 +71,14 @@ test("tudo em descanso: ainda tenta (força) em vez de recusar de cara", async (
   await assert.rejects(pool.route({ messages: [] })); await assert.rejects(pool.route({ messages: [] }));
   assert.equal(a.calls, 2);
 });
+test("pedido com imagem e pool-visao só usam modelos marcados como visão", async () => {
+  const a = await fake("ok"), b = await fake("ok");
+  const { pool } = mk([prov("A", a), prov("B", b, { vision: ["m1"] })]);
+  const img = [{ role: "user", content: [{ type: "text", text: "?" }, { type: "image_url", image_url: { url: "data:image/png;base64,AA" } }] }];
+  assert.equal((await pool.route({ model: "pool-auto", messages: img })).via.provider, "B");
+  assert.equal((await pool.route({ model: "pool-visao", messages: [] })).via.provider, "B");
+  assert.equal((await pool.route({ model: "pool-auto", messages: [] })).via.provider, "A");
+});
 test("servidor: exige chave, entrega stream e mostra o provedor usado", async () => {
   const a = await fake("503"), b = await fake("stream");
   const { store, pool } = mk([prov("A", a), prov("B", b)]);
