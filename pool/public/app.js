@@ -115,9 +115,12 @@ async function logTable() {
   const { log } = await api("/admin/log"), okN = log.filter((l) => l.ok).length, avg = okN ? log.filter((l) => l.ok).reduce((a, l) => a + l.ms, 0) / okN / 1000 : null;
   const sum = h("div", { class: "usage lsum" }, stat("Chamadas registradas", String(log.length), "as últimas 200, guardadas em disco"),
     stat("Taxa de sucesso", log.length ? Math.round((okN / log.length) * 100) + "%" : "—", "", log.length && okN / log.length > 0.8 ? "ok" : ""), stat("Tempo médio (sucesso)", avg == null ? "—" : avg.toFixed(1).replace(".", ",") + " s"));
-  const rows = log.slice(0, 60).map((l) => h("tr", {}, h("td", { title: new Date(l.t).toLocaleString("pt-BR") }, ago(l.t)), h("td", {}, h("b", {}, l.provider)), h("td", { class: "mono" }, l.model),
-    h("td", {}, h("span", { class: "pill " + (l.ok ? "ok" : "bad"), title: l.ok ? "" : l.msg }, l.ok ? "ok" : `erro ${l.status || "rede"}`), l.ok ? null : h("span", { class: "mut lmsg" }, " " + l.msg)), h("td", {}, `${(l.ms / 1000).toFixed(1)} s`)));
-  return h("div", {}, sum, h("div", { class: "tbl" }, h("table", {}, h("thead", {}, h("tr", {}, ["Quando", "Provedor", "Modelo", "Resultado", "Tempo"].map((t) => h("th", {}, t)))), h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colSpan: 5, class: "mut" }, "Nenhuma chamada ainda."))))));
+  const prog = (w) => !w ? "—" : /painel/.test(w.ua) ? "Painel (Testar)" : /opencode/i.test(w.ua) ? "OpenCode" : /curl/i.test(w.ua) ? "curl" : /python/i.test(w.ua) ? "Python" : /node|undici/i.test(w.ua) ? "Node" : (w.ua || "desconhecido").split(/[\/ ]/)[0].slice(0, 18);
+  const rows = log.slice(0, 60).map((l) => { const w = l.who; return h("tr", {}, h("td", { title: new Date(l.t).toLocaleString("pt-BR") }, ago(l.t)),
+    h("td", { title: w ? `${w.ua}\nIP ${w.ip || "—"}\nsessão ${w.sid || "—"}\n${w.msgs} mensagens` : "" }, h("b", {}, prog(w)), w?.sid ? h("span", { class: "mut sid" }, " " + w.sid.slice(-6)) : null, w?.snip ? h("div", { class: "mut snip" }, w.snip) : null),
+    h("td", {}, h("b", {}, l.provider)), h("td", { class: "mono" }, l.model, w?.tent > 1 ? h("span", { class: "mut sid", title: "foi a " + w.tent + "ª tentativa (fallback)" }, ` ↪${w.tent}`) : null),
+    h("td", {}, h("span", { class: "pill " + (l.ok ? "ok" : "bad"), title: l.ok ? "" : l.msg }, l.ok ? "ok" : `erro ${l.status || "rede"}`), l.ok ? null : h("span", { class: "mut lmsg" }, " " + l.msg)), h("td", {}, `${(l.ms / 1000).toFixed(1)} s`)); });
+  return h("div", {}, sum, h("div", { class: "tbl" }, h("table", {}, h("thead", {}, h("tr", {}, ["Quando", "Quem chamou", "Provedor", "Modelo", "Resultado", "Tempo"].map((t) => h("th", {}, t)))), h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colSpan: 6, class: "mut" }, "Nenhuma chamada ainda."))))));
 }
 
 async function render() {

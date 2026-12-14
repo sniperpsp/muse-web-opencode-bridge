@@ -96,3 +96,4 @@ tr:last-child td { border-bottom:0; } tbody tr:hover td { background:#ffffff05; 
 .mono { font:12.5px var(--mono); color:#b4bcd6; } .lmsg { font-size:12px; word-break:break-all; }
 .lsum { margin-top:0; }
 @media (max-width:760px) { .pmet { order:3; width:100%; } .pact { margin-left:0; } }
+.sid { font:11px var(--mono); } .snip { font-size:11.5px; max-width:240px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

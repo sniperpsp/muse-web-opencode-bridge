@@ -65,7 +65,11 @@ export function createServer({ store, pool }) {
     if (!Array.isArray(b.messages)) return json(res, 400, { error: { message: "Falta 'messages'." } });
     const ctl = new AbortController(); res.on("close", () => { if (!res.writableEnded) ctl.abort(); });
     try {
-      const r = await pool.route(b, ctl.signal);
+      const h = req.headers, last = [...b.messages].reverse().find((m) => m?.role === "user")?.content;
+      const txt = typeof last === "string" ? last : Array.isArray(last) ? last.map((x) => x?.text || "").join(" ") : "";
+      const who = { ip: String(h["x-forwarded-for"] || req.socket.remoteAddress || "").split(",")[0].replace("::ffff:", "").slice(0, 45), ua: String(h["user-agent"] || "").slice(0, 80),
+        sid: String(h["x-opencode-session-id"] || h["x-chatgpt-session-id"] || h["x-session-id"] || "").slice(0, 40), msgs: b.messages.length, snip: txt.replace(/\s+/g, " ").trim().slice(0, 70) };
+      const r = await pool.route(b, ctl.signal, who);
       const via = { "X-Pool-Provider": r.via.provider, "X-Pool-Model": r.via.model };
       if (r.json) return json(res, 200, r.json, via);
       res.writeHead(200, { "Content-Type": r.stream.type, "Cache-Control": "no-cache", ...via });

@@ -68,12 +68,12 @@ export class Pool {
     return null;
   }
   stat(p) { if (!this.stats.has(p.id)) this.stats.set(p.id, { ok: 0, fail: 0 }); return this.stats.get(p.id); }
-  markOk(p, model, ms) {
+  markOk(p, model, ms, ctx) {
     this.cool.delete(`${p.id}|${model}`);
     Object.assign(this.stat(p), { lastOk: this.now(), lastMs: ms }); this.stat(p).ok++;
-    this.record(p, model, true, 200, ms, "");
+    this.record(p, model, true, 200, ms, "", ctx);
   }
-  markFail(p, model, e, ms) {
+  markFail(p, model, e, ms, ctx) {
     const t = this.now(), key = `${p.id}|${model}`, s = e.status;
     const st = this.stat(p); st.fail++; st.lastError = `${s || "rede"}: ${e.msg}`.slice(0, 160);
     if (s === 401) this.blocked.set(p.id, { until: t + 600000, reason: "chave recusada (401)" });
@@ -84,7 +84,7 @@ export class Pool {
       const fails = (this.cool.get(key)?.fails || 0) + 1;
       this.cool.set(key, { until: t + Math.min(20000 * 2 ** (fails - 1), 300000), reason: `instável (${s || "rede"})`, fails });
     }
-    this.record(p, model, false, s, ms, e.msg);
+    this.record(p, model, false, s, ms, e.msg, ctx);
   }
   // Conta tokens: usa o "usage" que o provedor devolve; se não vier, estima (4 caracteres ~ 1 token) e marca como estimado.
   account(p, model, usage, inChars, outChars) {
@@ -109,8 +109,8 @@ export class Pool {
       this.bal.set(p.id, { at: t, usd, tokens: Math.round(usd * (p.tokensPorUsd || 10000)) });
     } catch (e) { this.bal.set(p.id, { ...this.bal.get(p.id), at: t, error: String(e.message || e).slice(0, 80) }); }
   }
-  record(p, model, ok, status, ms, msg) {
-    this.log.unshift({ t: this.now(), provider: p.name, model, ok, status, ms, msg: String(msg).slice(0, 160) });
+  record(p, model, ok, status, ms, msg, ctx) {
+    this.log.unshift({ t: this.now(), provider: p.name, model, ok, status, ms, msg: String(msg).slice(0, 160), ...(ctx && { who: ctx }) });
     this.log.length = Math.min(this.log.length, 200);
     this.store.saveLog();
   }
@@ -144,8 +144,8 @@ export class Pool {
     } finally { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); }
   }
   // Tenta em ordem. Se tudo estiver "descansando", força até 3 tentativas ignorando o descanso (só não força chave recusada).
-  async route(body, signal) {
-    const order = this.order(body.model, body), attempts = [];
+  async route(body, signal, who = {}) {
+    const order = this.order(body.model, body), attempts = [], ctx = { ...who, req: body.model || "" };
     for (const force of [false, true]) {
       let tried = 0;
       for (const { p, model } of order) {
@@ -156,14 +156,14 @@ export class Pool {
         const hits = this.hits.get(p.id) || []; hits.push(this.now()); this.hits.set(p.id, hits);
         const t0 = this.now(), r = await this.attempt(p, model, body, signal), ms = this.now() - t0;
         if (!r.err) {
-          this.markOk(p, model, ms);
+          this.markOk(p, model, ms, { ...ctx, tent: tried });
           const inChars = JSON.stringify(body.messages || []).length;
           const finish = r.json ? () => this.account(p, model, r.json.usage, inChars, JSON.stringify(r.json.choices).length)
             : (tail, bytes) => this.account(p, model, lastUsage(tail), inChars, bytes);
           if (r.json) finish();
           return { ...r, finish, via: { provider: p.name, model } };
         }
-        this.markFail(p, model, r.err, ms);
+        this.markFail(p, model, r.err, ms, { ...ctx, tent: tried });
         attempts.push({ provider: p.name, model, status: r.err.status, msg: r.err.msg.slice(0, 120) });
       }
       if (tried || signal?.aborted) break;
@@ -174,8 +174,8 @@ export class Pool {
     const t0 = this.now();
     const r = await this.attempt(p, model, { messages: [{ role: "user", content: "Responda apenas: oi" }], max_tokens: 400 });
     const ms = this.now() - t0;
-    if (r.err) { this.markFail(p, model, r.err, ms); return { ok: false, ms, status: r.err.status, msg: r.err.msg }; }
-    this.markOk(p, model, ms);
+    if (r.err) { this.markFail(p, model, r.err, ms, { ua: "painel", msgs: 1 }); return { ok: false, ms, status: r.err.status, msg: r.err.msg }; }
+    this.markOk(p, model, ms, { ua: "painel", msgs: 1 });
     return { ok: true, ms, text: (r.json.choices[0].message?.content || "(sem texto, só raciocínio)").slice(0, 80) };
   }
   async fetchModels(p) {
