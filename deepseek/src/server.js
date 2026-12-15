@@ -658,7 +658,24 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
 
     const sendSelector = process.env.MUSE_SEND_SELECTOR || SEND_SELECTOR;
     if (sendSelector) {
-      await museBrowserOperation(() => musePage.locator(sendSelector).last().click(), signal, "Enviar a mensagem ao DeepSeek");
+      // O botão de enviar do DeepSeek é um <div role="button">, sem o atributo disabled do HTML: o clique
+      // sempre "funciona" aos olhos do Playwright mesmo quando o DeepSeek ignora (ex.: anexo ainda finalizando).
+      // Sem isso, o texto fica preso na caixa pra sempre e o pendingSubmission trava a sessão (ver histórico).
+      let delivered = false;
+      for (let clickAttempt = 0; clickAttempt < 3 && !delivered; clickAttempt++) {
+        if (clickAttempt) await sleep(1200);
+        await museBrowserOperation(() => musePage.locator(sendSelector).last().click(), signal, "Enviar a mensagem ao DeepSeek");
+        await sleep(400);
+        delivered = await museBrowserOperation(
+          () => composer.evaluate((el) => !(el.value ?? el.textContent ?? "").trim()),
+          signal, "Confirmar que a mensagem saiu da caixa de texto"
+        );
+      }
+      if (!delivered) {
+        conversation.pendingSubmission = undefined;
+        await saveConversations();
+        throw new Error("Cliquei em enviar algumas vezes, mas a mensagem continuou na caixa de texto do DeepSeek (o clique não registrou). Repita a solicitação.");
+      }
     } else {
       const sent = await museBrowserOperation(async () => {
         const send = musePage.getByRole("button", { name: SEND_BUTTON_NAME_RE }).last();
