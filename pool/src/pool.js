@@ -114,7 +114,7 @@ export class Pool {
     this.log.length = Math.min(this.log.length, 200);
     this.store.saveLog();
   }
-  async attempt(p, model, body, signal) {
+  async attempt(p, model, body, signal, sid) {
     const ctl = new AbortController();
     const onAbort = () => ctl.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
@@ -122,7 +122,8 @@ export class Pool {
     try {
       const res = await this.fetchImpl(`${p.baseURL.replace(/\/+$/, "")}/chat/completions`, {
         method: "POST", signal: ctl.signal,
-        headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json", "User-Agent": "pool-bridge/0.1" },
+        // Pontes de navegador (muse/deepseek/chatgpt) exigem um ID de sessão estável por conversa.
+        headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json", "User-Agent": "pool-bridge/0.1", ...(sid && { "X-OpenCode-Session-Id": sid }) },
         body: JSON.stringify({ ...body, model }),
       });
       if (!res.ok) return { err: { status: res.status, retryAfter: res.headers.get("retry-after"), msg: (await res.text()).slice(0, 200) } };
@@ -154,7 +155,8 @@ export class Pool {
         if (why) { if (!force) attempts.push({ provider: p.name, model, skip: why }); continue; }
         tried++;
         const hits = this.hits.get(p.id) || []; hits.push(this.now()); this.hits.set(p.id, hits);
-        const t0 = this.now(), r = await this.attempt(p, model, body, signal), ms = this.now() - t0;
+        const sid = ctx.sid || (ctx.ip && `pool-${ctx.ip}`.replace(/[^\w.-]/g, "")) || undefined;
+        const t0 = this.now(), r = await this.attempt(p, model, body, signal, sid), ms = this.now() - t0;
         if (!r.err) {
           this.markOk(p, model, ms, { ...ctx, tent: tried });
           const inChars = JSON.stringify(body.messages || []).length;
@@ -172,7 +174,7 @@ export class Pool {
   }
   async test(p, model) {
     const t0 = this.now();
-    const r = await this.attempt(p, model, { messages: [{ role: "user", content: "Responda apenas: oi" }], max_tokens: 400 });
+    const r = await this.attempt(p, model, { messages: [{ role: "user", content: "Responda apenas: oi" }], max_tokens: 400 }, undefined, `pool-test-${this.now().toString(36)}`);
     const ms = this.now() - t0;
     if (r.err) { this.markFail(p, model, r.err, ms, { ua: "painel", msgs: 1 }); return { ok: false, ms, status: r.err.status, msg: r.err.msg }; }
     this.markOk(p, model, ms, { ua: "painel", msgs: 1 });
