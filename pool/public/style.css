@@ -78,11 +78,12 @@ tr:last-child td { border-bottom:0; } tbody tr:hover td { background:#ffffff05; 
 /* provedores compactos */
 .phead { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
 .pname { display:flex; align-items:center; gap:10px; flex:1 1 220px; min-width:0; font-size:15px; }
-.pmet { display:flex; gap:22px; } .pmet span { display:flex; flex-direction:column; line-height:1.2; }
+.pname b { white-space:nowrap; }
+.pmet { display:flex; gap:22px; flex-shrink:0; } .pmet span { display:flex; flex-direction:column; line-height:1.2; }
 .pmet i { font-style:normal; font-size:10.5px; letter-spacing:.07em; text-transform:uppercase; color:var(--mut); }
 .pmet b { font-size:15px; font-variant-numeric:tabular-nums; } .pmet b.ok { color:var(--ok); } .pmet b.mut { color:var(--mut); font-weight:500; }
 .pact { gap:6px; margin-left:auto; flex-wrap:nowrap; }
-.pill { font-size:11.5px; font-weight:600; padding:2px 9px; border-radius:99px; border:1px solid var(--line2); color:var(--mut); white-space:nowrap; }
+.pill { font-size:11.5px; font-weight:600; padding:2px 9px; border-radius:99px; border:1px solid var(--line2); color:var(--mut); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:280px; min-width:0; cursor:default; }
 .pill.ok { color:var(--ok); border-color:#34d39955; background:#34d39912; } .pill.warn { color:var(--warn); border-color:#fbbf2455; background:#fbbf2412; } .pill.bad { color:var(--bad); border-color:#f8717155; background:#f8717112; }
 .chev { font-size:18px; line-height:1; padding:4px 9px; transition:transform .15s; } .chev.open { transform:rotate(90deg); }
 .chips.mini { margin:10px 0 0 2px; gap:5px; } .chips.mini .chip { font-size:11.5px; padding:1px 9px; } .chip.more { color:var(--acc); border-color:#7c8cff55; }

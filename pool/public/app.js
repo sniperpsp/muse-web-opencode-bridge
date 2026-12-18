@@ -61,7 +61,7 @@ function card(p, i) {
     h("div", { class: "row", style: "margin-top:12px" }, btn("Apagar provedor", async () => { if (confirm(`Apagar "${p.name}"?`)) { await api(`/admin/providers/${p.id}`, "DELETE"); await load(); } }, "del")));
   const tog = h("button", { class: "ic chev" + (isOpen ? " open" : ""), title: "Mostrar detalhes", onclick: (e) => { body.hidden = !body.hidden; e.currentTarget.classList.toggle("open", !body.hidden); body.hidden ? openCards.delete(p.id) : openCards.add(p.id); } }, "›");
   return h("div", { class: "card st-" + (cls || "idle") + (p.enabled ? "" : " off") },
-    h("div", { class: "phead" }, tog, h("div", { class: "pname" }, h("b", {}, `${i + 1}. ${p.name}`), h("span", { class: "pill " + (cls || "idle") }, label)),
+    h("div", { class: "phead" }, tog, h("div", { class: "pname" }, h("b", {}, `${i + 1}. ${p.name}`), h("span", { class: "pill " + (cls || "idle"), title: label }, label)),
       h("div", { class: "pmet" }, h("span", {}, h("i", {}, "Restante"), h("b", { class: rem == null ? "mut" : "ok" }, rem == null ? "—" : num(rem))), h("span", {}, h("i", {}, "Consumido"), h("b", {}, num(u.total))), h("span", {}, h("i", {}, "Chamadas"), h("b", {}, String(u.calls)))),
       h("div", { class: "row pact" }, btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }, "ic"), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }, "ic"), test, btn("Editar", async () => form(p)))),
     h("div", { class: "chips mini" }, shown.map((m) => h("span", { class: "chip" }, m)), p.models.length > 3 ? h("span", { class: "chip more" }, `+${p.models.length - 3}`) : null),
