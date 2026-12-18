@@ -1,6 +1,7 @@
 // Painel do pool. Sem innerHTML: tudo é montado com textContent (nomes e erros vêm de fora).
+// Visual inspirado no OmniRoute: menu lateral, páginas com cabeçalho, cartões com ícone, provedores em grade.
 const $app = document.getElementById("app");
-let key = localStorage.getItem("pool-key") || "", data = { providers: [], settings: {} };
+let key = localStorage.getItem("pool-key") || "", data = { providers: [], settings: {} }, log = [];
 
 const h = (tag, props = {}, ...kids) => {
   const el = document.createElement(tag);
@@ -11,6 +12,32 @@ const h = (tag, props = {}, ...kids) => {
   for (const c of kids.flat()) if (c != null) el.append(c.nodeType ? c : document.createTextNode(c));
   return el;
 };
+// Ícones (traços no estilo Lucide), desenhados aqui para não depender de biblioteca.
+const ICONS = {
+  home: "M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z",
+  server: "M4 4h16v6H4zM4 14h16v6H4zM8 7h.01M8 17h.01",
+  list: "M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01",
+  plug: "M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0zM12 18v4",
+  refresh: "M3 12a9 9 0 0 1 15.5-6.2L21 8M21 3v5h-5M21 12a9 9 0 0 1-15.5 6.2L3 16M3 21v-5h5",
+  logout: "M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9",
+  check: "M22 11.1V12a10 10 0 1 1-5.9-9.1M22 4 12 14l-3-3",
+  alert: "M12 9v4M12 17h.01M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z",
+  play: "M6 4l14 8-14 8z",
+  plus: "M12 5v14M5 12h14",
+  coins: "M8 8a6 3 0 1 0 12 0 6 3 0 1 0-12 0M8 8v4c0 1.7 2.7 3 6 3s6-1.3 6-3V8M4 12c0 1.7 2.7 3 6 3M4 12V8",
+  flame: "M12 22c4 0 7-3 7-7 0-4-3-6-4-9-1 2-2 3-4 3 0-2-1-4-2-6-1 4-4 6-4 12 0 4 3 7 7 7z",
+  zap: "M13 2 3 14h9l-1 8 10-12h-9z",
+  clock: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2",
+  activity: "M22 12h-4l-3 9L9 3l-3 9H2",
+  route: "M6 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM9 16h6a3 3 0 0 0 0-6h-1",
+  key: "M15 7a4 4 0 1 1-4.9 3.9L3 18v3h3l1-1v-2h2l1.5-1.5A4 4 0 0 1 15 7zM16 8h.01",
+};
+const ic = (name) => {
+  const ns = "http://www.w3.org/2000/svg", s = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+  s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "i"); s.setAttribute("aria-hidden", "true");
+  p.setAttribute("d", ICONS[name]); s.append(p); return s;
+};
+
 async function api(path, method = "GET", body) {
   const r = await fetch(path, { method, headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
   const j = await r.json().catch(() => ({}));
@@ -20,53 +47,145 @@ async function api(path, method = "GET", body) {
 }
 const ago = (t) => { if (!t) return "nunca"; const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s atrás` : s < 3600 ? `${Math.round(s / 60)} min atrás` : `${Math.round(s / 3600)} h atrás`; };
 const copy = (txt, btn) => navigator.clipboard.writeText(txt).then(() => { const o = btn.textContent; btn.textContent = "Copiado"; setTimeout(() => (btn.textContent = o), 1200); });
-
 const num = (n) => (n == null ? "—" : n >= 1e9 ? (n / 1e9).toFixed(2).replace(".", ",") + " bi" : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace(".", ",") + " mi" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e5 ? 0 : 1).replace(".", ",") + " mil" : String(n));
-const stat = (label, value, hint, cls = "") => h("div", { class: "stat" }, h("div", { class: "mut" }, label), h("div", { class: "big " + cls, title: hint || "" }, value));
+// Erro dos provedores vem como JSON: mostra só a mensagem.
+const errText = (m) => (/"message"\s*:\s*"([^"]+)/.exec(m || "") || [, m || ""])[1];
+const secs = (ms) => (ms == null ? "—" : (ms / 1000).toFixed(1).replace(".", ",") + " s");
+const stat = (icon, label, value, hint, cls = "") => h("div", { class: "stat" }, h("div", { class: "lab" }, ic(icon), label), h("div", { class: "big " + cls }, value), hint ? h("div", { class: "hint" }, hint) : null);
+const page = (crumb, title, sub, ...actions) => h("div", {}, h("div", { class: "crumb" }, "Painel › ", h("b", {}, crumb)),
+  h("div", { class: "phd" }, h("div", {}, h("h1", {}, title), h("p", {}, sub)), h("div", { class: "row" }, ...actions)));
 
-async function load() { data = await api("/admin/providers"); render(); }
+async function load() {
+  const [d, l] = await Promise.all([api("/admin/providers"), api("/admin/log").catch(() => ({ log: [] }))]);
+  data = d; log = l.log || []; render();
+}
 
 function login() {
   const inp = h("input", { type: "password", placeholder: "Chave do pool (arquivo data/key)", autofocus: true });
   const go = async () => { key = inp.value.trim(); localStorage.setItem("pool-key", key); try { await load(); } catch (e) { err.textContent = e.message; } };
   const err = h("div", { class: "msg bad" });
   inp.addEventListener("keydown", (e) => e.key === "Enter" && go());
-  return h("div", { class: "card" }, h("h1", {}, "Pool de APIs"), h("p", { class: "mut" }, "Entre com a chave do pool."), inp, h("div", { class: "row", style: "margin-top:10px" }, h("button", { class: "pri", onclick: go }, "Entrar")), err);
+  return h("div", { class: "card login" }, h("div", { class: "logo" }, "P"), h("h1", {}, "Pool de APIs"), h("p", { class: "mut", style: "margin:4px 0 14px" }, "Entre com a chave do pool."), inp,
+    h("div", { class: "row", style: "margin-top:12px" }, h("button", { class: "pri", onclick: go }, "Entrar")), err);
 }
 
+// ---- estado de cada provedor ----
 function stateOf(p) {
   const s = p.state;
   if (!p.enabled) return ["", "desligado"];
   if (s.blocked) return ["bad", s.blocked];
   if (s.tripped) return ["warn", `${s.tripped.reason} — volta em ${s.tripped.seconds}s`];
   if (s.cooling.length >= Math.max(1, p.models.length)) return ["warn", "em descanso"];
-  if (s.lastError && (!s.lastOk || s.lastOk < 1)) return ["bad", s.lastError];
+  if (s.lastError && (!s.lastOk || s.lastOk < 1)) return ["bad", `falhou (${s.lastError.split(":")[0]})`];
   return s.ok ? ["ok", "funcionando"] : p.state.used.calls ? ["", "sem chamadas desde o reinício"] : ["", "nunca usado"];
+}
+const available = (p) => p.enabled && !p.state.blocked && !p.state.tripped && p.state.cooling.length < Math.max(1, p.models.length);
+// Cor do ícone de cada provedor: tirada do nome, sempre a mesma.
+const tint = (name) => { let x = 0; for (const c of name) x = (x * 31 + c.charCodeAt(0)) % 360; return [`hsl(${x} 55% 22%)`, `hsl(${x} 80% 75%)`]; };
+const avatar = (name) => { const [bg, fg] = tint(name); const el = h("div", { class: "av" }, name.trim().charAt(0).toUpperCase() || "?"); el.style.background = bg; el.style.color = fg; return el; };
+
+// ---- páginas ----
+const VIEWS = {
+  inicio: ["home", "Visão geral", "Saúde e consumo"],
+  provedores: ["server", "Provedores", "Cadastro e ordem"],
+  chamadas: ["list", "Chamadas", "Últimas 200"],
+  conectar: ["plug", "Conectar", "OpenCode e outros"],
+};
+const view = () => (VIEWS[location.hash.slice(1)] ? location.hash.slice(1) : "inicio");
+
+function sidebar() {
+  const v = view();
+  return h("aside", { class: "side" },
+    h("div", { class: "brand" }, h("div", { class: "logo" }, "P"), h("div", {}, h("b", {}, "Pool de APIs"), h("span", {}, `${data.providers.length} provedores`))),
+    h("div", { class: "sec" }, "Painel"),
+    Object.entries(VIEWS).map(([id, [icon, title, sub]]) => h("a", { class: "nav" + (v === id ? " on" : ""), href: `#${id}` }, ic(icon), h("div", {}, title, h("small", {}, sub)))),
+    h("div", { class: "bottom" },
+      h("button", { class: "ghost", title: "Libera na hora os provedores e modelos que estão descansando", onclick: async () => { await api("/admin/reset", "POST"); await load(); } }, ic("refresh"), "Zerar descansos"),
+      h("button", { class: "ghost", onclick: () => { localStorage.removeItem("pool-key"); key = ""; render(); } }, ic("logout"), "Sair")));
+}
+
+function banner() {
+  const on = data.providers.filter((p) => p.enabled), ok = on.filter(available), rest = on.length - ok.length;
+  if (!on.length) return h("div", { class: "banner warn" }, ic("alert"), "Nenhum provedor ligado. Cadastre um em Provedores.");
+  if (!ok.length) return h("div", { class: "banner bad" }, ic("alert"), "Nenhum provedor disponível agora: todos estão descansando ou bloqueados.");
+  if (rest) return h("div", { class: "banner warn" }, ic("alert"), `${ok.length} de ${on.length} provedores disponíveis · ${rest} descansando`);
+  return h("div", { class: "banner ok" }, ic("check"), `Todos os ${on.length} provedores operando`);
+}
+
+function inicio() {
+  const ps = data.providers, used = ps.reduce((a, p) => a + p.state.used.total, 0), calls = ps.reduce((a, p) => a + p.state.used.calls, 0);
+  const known = ps.filter((p) => p.state.remaining != null), rem = known.reduce((a, p) => a + p.state.remaining, 0);
+  const okN = log.filter((l) => l.ok).length, avg = okN ? log.filter((l) => l.ok).reduce((a, l) => a + l.ms, 0) / okN : null;
+  const rate = log.length ? Math.round((okN / log.length) * 100) : null, on = ps.filter((p) => p.enabled);
+  const fb = h("input", { type: "checkbox", checked: data.settings.fallbackAoEscolher });
+  fb.addEventListener("change", () => api("/admin/settings", "PUT", { fallbackAoEscolher: fb.checked }));
+  const est = h("select", { title: "Estratégia do pool-auto" }, [["ordem", "Ordem da lista"], ["rodizio", "Rodízio entre provedores"], ["rapido", "O mais rápido primeiro"]]
+    .map(([v, t]) => h("option", { value: v, selected: (data.settings.estrategia || "ordem") === v }, t)));
+  est.addEventListener("change", () => api("/admin/settings", "PUT", { estrategia: est.value }).then(load));
+  const url = `${location.origin}/v1`;
+  const health = on.length ? on.map((p) => { const [cls, label] = stateOf(p);
+    return h("div", { class: "health" }, h("span", { class: "dot " + cls }), avatar(p.name), h("div", { class: "nm" }, h("b", {}, p.name), h("div", { title: label }, label)),
+      h("span", { class: "ms", title: "tempo médio de resposta" }, secs(p.state.avgMs)), h("span", { class: "ms" }, `${p.state.ok}✓ ${p.state.fail}✗`)); })
+    : h("p", { class: "mut" }, "Nenhum provedor ligado.");
+  return h("div", {}, page("Visão geral", "Visão geral", "Uma saída só para várias APIs, com fallback automático."), banner(),
+    h("div", { class: "stats" },
+      stat("coins", "Restante", known.length ? num(rem) : "—", `${known.length} de ${ps.length} com saldo`, "ok"),
+      stat("flame", "Consumido", num(used), "tokens que passaram pelo pool"),
+      stat("zap", "Chamadas", String(calls), "desde que o pool mede"),
+      stat("activity", "Sucesso", rate == null ? "—" : rate + "%", "nas últimas 200 chamadas", rate != null && rate >= 80 ? "ok" : "acc"),
+      stat("clock", "Tempo médio", secs(avg), "das chamadas com sucesso"),
+      stat("server", "Disponíveis", `${on.filter(available).length}/${on.length}`, "provedores prontos agora")),
+    h("div", { class: "cols", style: "margin-top:14px" },
+      h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("activity"), "Saúde dos provedores"), health),
+      h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("route"), "Endpoint"),
+        h("div", { class: "kv" }, h("span", { class: "mut" }, "URL"), h("span", { class: "row" }, h("code", {}, url), h("button", { class: "ic", onclick: (e) => copy(url, e.currentTarget) }, "Copiar"))),
+        h("div", { class: "kv" }, h("span", { class: "mut" }, "Modelos"), h("span", { class: "row" }, h("code", {}, "pool-auto"), h("code", {}, "pool-visao"))),
+        h("div", { class: "kv" }, h("span", { class: "mut" }, "Chave"), h("button", { class: "ic", onclick: (e) => copy(key, e.currentTarget) }, ic("key"), "Copiar chave")),
+        h("div", { class: "kv" }, h("span", { class: "mut" }, "Estratégia"), est),
+        h("label", { class: "check" }, fb, "Modelo escolhido falhou? Usar os outros"),
+        h("p", { class: "faint", style: "font-size:12px;margin-top:10px" }, "Provedor ocupado ou com 3 falhas seguidas descansa inteiro por alguns segundos. A mesma conversa continua no provedor que respondeu por último enquanto ele estiver bem."))));
 }
 
 const openCards = new Set();
-function card(p, i) {
-  const [cls, label] = stateOf(p), out = h("div", { class: "msg" });
-  const btn = (txt, fn, c = "") => h("button", { class: c, onclick: async (e) => { e.target.disabled = true; try { await fn(); } catch (x) { out.className = "msg bad"; out.textContent = x.message; } e.target.disabled = false; } }, txt);
+function tile(p, i) {
+  const [cls, label] = stateOf(p), out = h("div", { class: "msg" }), isOpen = openCards.has(p.id);
+  const btn = (txt, fn, c = "", icon, title = "") => h("button", { class: c, title, onclick: async (e) => { const b = e.currentTarget; b.disabled = true; try { await fn(); } catch (x) { out.className = "msg bad"; out.textContent = x.message; } b.disabled = false; } }, icon ? ic(icon) : null, txt);
   const test = btn("Testar", async () => {
     const r = await api(`/admin/providers/${p.id}/test`, "POST", {});
-    out.className = "msg " + (r.ok ? "ok" : "bad"); out.textContent = r.ok ? `Respondeu em ${(r.ms / 1000).toFixed(1)} s: ${r.text}` : `Falhou (${r.status || "rede"}): ${r.msg}`;
+    out.className = "msg " + (r.ok ? "ok" : "bad"); out.textContent = r.ok ? `Respondeu em ${secs(r.ms)}: ${r.text}` : `Falhou (${r.status || "rede"}): ${r.msg}`;
     setTimeout(load, 1500);
-  });
-  const u = p.state.used, rem = p.state.remaining, shown = p.models.slice(0, 3), isOpen = openCards.has(p.id);
-  const body = h("div", { class: "pbody", hidden: !isOpen },
-    h("div", { class: "mut url" }, p.baseURL),
+  }, "", "play");
+  const u = p.state.used, rem = p.state.remaining;
+  const body = isOpen ? h("div", { class: "tbody" },
+    h("div", { class: "url" }, p.baseURL),
     h("div", { class: "chips" }, p.models.length ? p.models.map((m) => { const c = p.state.cooling.find((x) => x.model === m); return h("span", { class: "chip" + (c ? " cool" : ""), title: c ? `${c.reason} — volta em ${c.seconds}s` : "" }, c ? `${m} (${c.seconds}s)` : m); }) : h("span", { class: "mut" }, "nenhum modelo cadastrado")),
     usageRow(p),
-    h("div", { class: "mut foot" }, `chave ${p.keyMask} · ${p.rpm ? p.rpm + " chamadas/min" : "sem limite local"} · ok ${p.state.ok} / falhas ${p.state.fail}${p.state.avgMs != null ? " · tempo médio " + (p.state.avgMs / 1000).toFixed(1).replace(".", ",") + " s" : ""} · último sucesso ${ago(p.state.lastOk)}${p.state.lastError ? " · último erro: " + p.state.lastError : ""}`),
-    h("div", { class: "row", style: "margin-top:12px" }, btn("Apagar provedor", async () => { if (confirm(`Apagar "${p.name}"?`)) { await api(`/admin/providers/${p.id}`, "DELETE"); await load(); } }, "del")));
-  const tog = h("button", { class: "ic chev" + (isOpen ? " open" : ""), title: "Mostrar detalhes", onclick: (e) => { body.hidden = !body.hidden; e.currentTarget.classList.toggle("open", !body.hidden); body.hidden ? openCards.delete(p.id) : openCards.add(p.id); } }, "›");
-  return h("div", { class: "card st-" + (cls || "idle") + (p.enabled ? "" : " off") },
-    h("div", { class: "phead" }, tog, h("div", { class: "pname" }, h("b", {}, `${i + 1}. ${p.name}`), h("span", { class: "pill " + (cls || "idle"), title: label }, label)),
-      h("div", { class: "pmet" }, h("span", {}, h("i", {}, "Restante"), h("b", { class: rem == null ? "mut" : "ok" }, rem == null ? "—" : num(rem))), h("span", {}, h("i", {}, "Consumido"), h("b", {}, num(u.total))), h("span", {}, h("i", {}, "Chamadas"), h("b", {}, String(u.calls)))),
-      h("div", { class: "row pact" }, btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }, "ic"), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }, "ic"), test, btn("Editar", async () => form(p)))),
-    h("div", { class: "chips mini" }, shown.map((m) => h("span", { class: "chip" }, m)), p.models.length > 3 ? h("span", { class: "chip more" }, `+${p.models.length - 3}`) : null),
+    h("div", { class: "foot" }, `chave ${p.keyMask} · ${p.rpm ? p.rpm + " chamadas/min" : "sem limite local"} · ok ${p.state.ok} / falhas ${p.state.fail} · último sucesso ${ago(p.state.lastOk)}${p.state.lastError ? " · último erro: " + p.state.lastError : ""}`),
+    h("div", { class: "row" }, btn("Apagar provedor", async () => { if (confirm(`Apagar "${p.name}"?`)) { await api(`/admin/providers/${p.id}`, "DELETE"); await load(); } }, "del"))) : null;
+  const toggle = h("button", { class: "ghost", onclick: () => { isOpen ? openCards.delete(p.id) : openCards.add(p.id); render(); } }, isOpen ? "Fechar" : "Detalhes");
+  return h("div", { class: "tile" + (isOpen ? " open" : "") + (p.enabled ? "" : " off") },
+    h("div", { class: "thead" }, avatar(p.name),
+      h("div", { class: "tname" }, h("b", {}, `${i + 1}. ${p.name}`, h("span", { class: "dot " + cls })), h("span", { class: "pill " + cls, title: label }, label)),
+      h("div", { class: "row" }, btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }, "ic", null, "Subir na ordem"), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }, "ic", null, "Descer na ordem"))),
+    h("div", { class: "tmet" }, h("span", {}, h("i", {}, "Restante"), h("b", { class: rem == null ? "mut" : "ok" }, rem == null ? "—" : num(rem))), h("span", {}, h("i", {}, "Consumido"), h("b", {}, num(u.total))), h("span", {}, h("i", {}, "Tempo médio"), h("b", {}, secs(p.state.avgMs)))),
+    h("div", { class: "chips" }, p.models.slice(0, 3).map((m) => h("span", { class: "chip" }, m)), p.models.length > 3 ? h("span", { class: "chip more" }, `+${p.models.length - 3}`) : null),
+    h("div", { class: "tact" }, test, btn("Editar", async () => form(p)), toggle),
     body, out);
+}
+
+function provedores() {
+  const res = h("div", { class: "msg" });
+  const testAll = h("button", { onclick: async (e) => {
+    const b = e.currentTarget; b.disabled = true; let ok = 0, n = 0;
+    for (const p of data.providers.filter((x) => x.enabled && x.models.length)) {
+      res.className = "msg"; res.textContent = `Testando ${p.name}...`;
+      try { const r = await api(`/admin/providers/${p.id}/test`, "POST", {}); n++; if (r.ok) ok++; } catch { n++; }
+    }
+    res.className = "msg " + (ok === n ? "ok" : "bad"); res.textContent = `${ok} de ${n} provedores responderam.`; b.disabled = false; setTimeout(load, 800);
+  } }, ic("play"), "Testar todos");
+  const grid = h("div", { class: "grid" }, data.providers.length ? data.providers.map(tile) : h("p", { class: "mut" }, "Nenhum provedor ainda. Clique em “Adicionar”."));
+  return h("div", {}, page("Provedores", "Provedores", "Ordem de prioridade: no modo “ordem da lista”, o pool tenta de cima para baixo.", testAll, h("button", { class: "pri", onclick: () => form() }, ic("plus"), "Adicionar")),
+    banner(), res, grid);
 }
 
 function form(p) {
@@ -80,7 +199,7 @@ function form(p) {
   const list = h("div", { class: "models", hidden: true }), msg = h("div", { class: "msg" });
   const auto = h("input", { type: "checkbox", checked: !!p?.saldoAuto });
   const fetchBtn = h("button", { onclick: async (e) => {
-    e.target.disabled = true; msg.className = "msg"; msg.textContent = "Buscando...";
+    const b = e.currentTarget; b.disabled = true; msg.className = "msg"; msg.textContent = "Buscando...";
     try {
       let id = p?.id;
       if (!id || f.apiKey.value) { // precisa salvar antes para o servidor poder consultar com a chave
@@ -90,7 +209,7 @@ function form(p) {
       list.hidden = false; list.replaceChildren(...r.models.map((m) => { const c = h("input", { type: "checkbox", checked: cur.has(m) }); c.addEventListener("change", () => { const s = new Set(models.value.split("\n").map((x) => x.trim()).filter(Boolean)); c.checked ? s.add(m) : s.delete(m); models.value = [...s].join("\n"); }); return h("label", {}, c, m); }));
       msg.textContent = `${r.models.length} modelos encontrados. Marque os que quer usar.`;
     } catch (x) { msg.className = "msg bad"; msg.textContent = x.message; }
-    e.target.disabled = false;
+    b.disabled = false;
   } }, "Buscar modelos do provedor");
   async function save(keep) {
     const body = { name: f.name.value, baseURL: f.baseURL.value, rpm: Number(f.rpm.value), timeoutMs: Number(f.timeoutMs.value), saldoAuto: auto.checked, tokensPorUsd: Number(f.tokensPorUsd.value), models: models.value.split("\n"), vision: vision.value.split("\n") };
@@ -104,7 +223,7 @@ function form(p) {
     h("label", {}, "Nome (aparece como nome/modelo)"), f.name, h("label", {}, "URL base (a que termina em /v1)"), f.baseURL, h("label", {}, "Chave da API"), f.apiKey,
     h("label", {}, "Modelos"), models, h("div", { style: "margin-top:8px" }, fetchBtn), list, h("label", {}, "Modelos que leem imagem (entram no pool-visao e nos pedidos com imagem)"), vision,
     h("label", {}, "Saldo atual em tokens (o pool desconta o que passar por ele)"), f.saldo,
-    h("label", { style: "display:flex;gap:8px;align-items:center;color:var(--tx)" }, auto, "Consultar o saldo no próprio provedor (serviços estilo New-API, como o bansos.gratis)"),
+    h("label", { class: "check" }, auto, "Consultar o saldo no próprio provedor (serviços estilo New-API, como o bansos.gratis)"),
     h("label", {}, "Tokens por US$ (usado na conversão do saldo do provedor)"), f.tokensPorUsd,
     h("div", { class: "row" }, h("div", { class: "grow" }, h("label", {}, "Limite por minuto (0 = sem)"), f.rpm), h("div", { class: "grow" }, h("label", {}, "Tempo limite (ms)"), f.timeoutMs)),
     msg, h("div", { class: "row", style: "margin-top:16px;justify-content:flex-end" }, h("button", { onclick: () => modal.remove() }, "Cancelar"),
@@ -112,63 +231,39 @@ function form(p) {
   document.body.append(modal);
 }
 
-async function logTable() {
-  const { log } = await api("/admin/log"), okN = log.filter((l) => l.ok).length, avg = okN ? log.filter((l) => l.ok).reduce((a, l) => a + l.ms, 0) / okN / 1000 : null;
-  const sum = h("div", { class: "usage lsum" }, stat("Chamadas registradas", String(log.length), "as últimas 200, guardadas em disco"),
-    stat("Taxa de sucesso", log.length ? Math.round((okN / log.length) * 100) + "%" : "—", "", log.length && okN / log.length > 0.8 ? "ok" : ""), stat("Tempo médio (sucesso)", avg == null ? "—" : avg.toFixed(1).replace(".", ",") + " s"));
+function chamadas() {
+  const okN = log.filter((l) => l.ok).length, avg = okN ? log.filter((l) => l.ok).reduce((a, l) => a + l.ms, 0) / okN : null;
+  const rate = log.length ? Math.round((okN / log.length) * 100) : null;
   const prog = (w) => !w ? "—" : /painel/.test(w.ua) ? "Painel (Testar)" : /opencode/i.test(w.ua) ? "OpenCode" : /curl/i.test(w.ua) ? "curl" : /python/i.test(w.ua) ? "Python" : /node|undici/i.test(w.ua) ? "Node" : (w.ua || "desconhecido").split(/[\/ ]/)[0].slice(0, 18);
-  const rows = log.slice(0, 60).map((l) => { const w = l.who; return h("tr", {}, h("td", { title: new Date(l.t).toLocaleString("pt-BR") }, ago(l.t)),
+  const rows = log.slice(0, 120).map((l) => { const w = l.who; return h("tr", {}, h("td", { title: new Date(l.t).toLocaleString("pt-BR") }, ago(l.t)),
     h("td", { title: w ? `${w.ua}\nIP ${w.ip || "—"}\nsessão ${w.sid || "—"}\n${w.msgs} mensagens` : "" }, h("b", {}, prog(w)), w?.sid ? h("span", { class: "mut sid" }, " " + w.sid.slice(-6)) : null, w?.snip ? h("div", { class: "mut snip" }, w.snip) : null),
-    h("td", {}, h("b", {}, l.provider)), h("td", { class: "mono" }, l.model, w?.tent > 1 ? h("span", { class: "mut sid", title: "foi a " + w.tent + "ª tentativa (fallback)" }, ` ↪${w.tent}`) : null),
-    h("td", {}, h("span", { class: "pill " + (l.ok ? "ok" : "bad"), title: l.ok ? "" : l.msg }, l.ok ? "ok" : `erro ${l.status || "rede"}`), l.ok ? null : h("span", { class: "mut lmsg" }, " " + l.msg)), h("td", {}, `${(l.ms / 1000).toFixed(1)} s`)); });
-  return h("div", {}, sum, h("div", { class: "tbl" }, h("table", {}, h("thead", {}, h("tr", {}, ["Quando", "Quem chamou", "Provedor", "Modelo", "Resultado", "Tempo"].map((t) => h("th", {}, t)))), h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colSpan: 6, class: "mut" }, "Nenhuma chamada ainda."))))));
+    h("td", {}, h("span", { class: "row", style: "flex-wrap:nowrap" }, h("b", {}, l.provider))), h("td", { class: "mono" }, l.model, w?.tent > 1 ? h("span", { class: "mut sid", title: "foi a " + w.tent + "ª tentativa (fallback)" }, ` ↪${w.tent}`) : null),
+    h("td", {}, h("span", { class: "pill " + (l.ok ? "ok" : "bad"), title: l.ok ? "" : l.msg }, l.ok ? "ok" : `erro ${l.status || "rede"}`), l.ok ? null : h("span", { class: "mut lmsg" }, " " + errText(l.msg))), h("td", {}, secs(l.ms))); });
+  const fails = {}; for (const l of log) if (!l.ok) fails[l.provider] = (fails[l.provider] || 0) + 1;
+  const worst = Object.entries(fails).sort((a, b) => b[1] - a[1])[0];
+  return h("div", {}, page("Chamadas", "Chamadas", "As últimas 200 chamadas, guardadas em disco. O pool não grava prompts nem respostas."),
+    h("div", { class: "stats" }, stat("list", "Registradas", String(log.length)), stat("activity", "Sucesso", rate == null ? "—" : rate + "%", "", rate != null && rate >= 80 ? "ok" : "acc"),
+      stat("clock", "Tempo médio", secs(avg), "das chamadas com sucesso"), stat("alert", "Mais falhas", worst ? worst[0] : "—", worst ? `${worst[1]} falhas` : "nenhuma falha")),
+    h("div", { class: "tbl", style: "margin-top:14px" }, h("table", {}, h("thead", {}, h("tr", {}, ["Quando", "Quem chamou", "Provedor", "Modelo", "Resultado", "Tempo"].map((t) => h("th", {}, t)))),
+      h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colSpan: 6, class: "mut" }, "Nenhuma chamada ainda."))))));
 }
 
-async function render() {
-  document.querySelectorAll(".modal").forEach((m) => m.remove());
-  if (!key) return $app.replaceChildren(login());
-  const url = `${location.origin}/v1`, fb = h("input", { type: "checkbox", checked: data.settings.fallbackAoEscolher });
-  fb.addEventListener("change", () => api("/admin/settings", "PUT", { fallbackAoEscolher: fb.checked }));
-  const est = h("select", {}, [["ordem", "Ordem da lista (de cima para baixo)"], ["rodizio", "Rodízio entre provedores (divide a carga)"], ["rapido", "O mais rápido primeiro (tempo médio medido)"]]
-    .map(([v, t]) => h("option", { value: v, selected: (data.settings.estrategia || "ordem") === v }, t)));
-  est.addEventListener("change", () => api("/admin/settings", "PUT", { estrategia: est.value }).then(load));
-  const head = h("div", { class: "card hero" }, h("h1", {}, "Pool de APIs"),
-    h("p", { class: "mut" }, "Uma saída só: se um provedor falhar, a chamada vai para o próximo. Provedor ocupado ou com 3 falhas seguidas descansa inteiro por alguns segundos."),
-    h("div", { class: "row" }, h("span", { class: "mut" }, "URL:"), h("code", {}, url), h("button", { onclick: (e) => copy(url, e.target) }, "Copiar"),
-      h("span", { class: "mut" }, "Modelos:"), h("code", {}, "pool-auto"), h("code", {}, "pool-visao"), h("span", { class: "mut" }, "Chave:"), h("button", { onclick: (e) => copy(key, e.target) }, "Copiar chave")),
-    h("label", { style: "display:flex;gap:8px;align-items:center;color:var(--tx)" }, fb, "Se eu escolher um modelo específico e ele falhar, usar os outros"),
-    h("div", { class: "row" }, h("span", { class: "mut" }, "Estratégia do pool-auto:"), est,
-      h("span", { class: "mut", style: "font-size:12px" }, "A mesma conversa continua no provedor que respondeu por último enquanto ele estiver bem.")));
-  const logBox = h("div", {}, await logTable().catch(() => h("div", { class: "mut" }, "sem registros")));
-  $app.replaceChildren(head, summary(), h("h2", {}, "Últimas chamadas"), logBox, h("div", { class: "row", style: "margin-top:18px" }, h("h2", { class: "grow" }, "Provedores (ordem de prioridade)"),
-    h("button", { onclick: async () => { await api("/admin/reset", "POST"); await load(); } }, "Zerar descansos"), h("button", { class: "pri", onclick: () => form() }, "+ Adicionar")),
-    ...(data.providers.length ? data.providers.map(card) : [h("p", { class: "mut" }, "Nenhum provedor ainda. Clique em “Adicionar”.")]),
-    connect());
-}
-
-// ---- consumo e saldo ----
+// ---- consumo e saldo de um provedor ----
 function usageRow(p) {
   const s = p.state, u = s.used, rem = s.remaining;
   const share = rem != null && u.total + rem > 0 ? Math.min(100, (u.total / (u.total + rem)) * 100) : null;
   const src = s.source === "provedor" ? "informado pelo provedor" : s.source === "informado" ? "saldo informado menos o que o pool mediu" : "";
-  return h("div", { class: "usage" },
-    stat("Restante", rem == null ? "saldo não informado" : num(rem), src, rem == null ? "mut" : "ok"),
-    stat("Consumido pelo pool", num(u.total), `${u.prompt} de entrada + ${u.completion} de saída`),
-    stat("Chamadas", String(u.calls), u.est ? `${u.est} com tokens estimados (o provedor não informou)` : "todas com tokens informados pelo provedor"),
-    share == null ? null : h("div", { class: "bar", title: "consumido pelo pool / (consumido + restante)" }, h("div", { style: `width:${share}%` })),
-    s.balanceError ? h("div", { class: "msg bad" }, `Não consegui consultar o saldo no provedor: ${s.balanceError}`) : null);
-}
-function summary() {
-  const ps = data.providers, used = ps.reduce((a, p) => a + p.state.used.total, 0), calls = ps.reduce((a, p) => a + p.state.used.calls, 0);
-  const known = ps.filter((p) => p.state.remaining != null), rem = known.reduce((a, p) => a + p.state.remaining, 0);
-  return h("div", { class: "card" }, h("b", {}, "Franquia de tokens"),
-    h("div", { class: "usage" }, stat("Restante (todos juntos)", known.length ? num(rem) : "—", `${known.length} de ${ps.length} provedores com saldo`, "ok"),
-      stat("Consumido pelo pool", num(used), "soma de todos os provedores, desde que o pool começou a medir"), stat("Chamadas", String(calls))),
-    h("div", { class: "mut", style: "font-size:12px;margin-top:8px" }, "O consumo é o que passou por este pool. Se você usa a mesma chave em outro lugar, o saldo informado pelo provedor é o mais certo. Números sem “informado pelo provedor” dependem do saldo que você digitou."));
+  const bar = share == null ? null : h("div", { class: "bar", title: "consumido pelo pool / (consumido + restante)" }, h("div", {}));
+  if (bar) bar.firstChild.style.width = share + "%";
+  return h("div", {}, h("div", { class: "stats" },
+    stat("coins", "Restante", rem == null ? "saldo não informado" : num(rem), src, rem == null ? "mut" : "ok"),
+    stat("flame", "Consumido pelo pool", num(u.total), `${u.prompt} de entrada + ${u.completion} de saída`),
+    stat("zap", "Chamadas", String(u.calls), u.est ? `${u.est} com tokens estimados` : "tokens informados pelo provedor")),
+    bar, s.balanceError ? h("div", { class: "msg bad", style: "margin-top:8px" }, `Não consegui consultar o saldo no provedor: ${s.balanceError}`) : null);
 }
 
 // ---- usar em outras plataformas ----
-function connect() {
+function conectar() {
   const base = `${location.origin}/v1`, ids = ["pool-auto", "pool-visao"], vis = new Set(["pool-visao"]), names = { "pool-auto": "POOL Auto (fallback entre as APIs)", "pool-visao": "POOL Visão (só modelos que leem imagem)" };
   for (const p of data.providers.filter((x) => x.enabled)) for (const m of p.models) { if (!ids.includes(m)) ids.push(m); names[m] = `${p.name} · ${m}`; if (p.vision.includes(m)) vis.add(m); }
   const opencode = (k) => JSON.stringify({ $schema: "https://opencode.ai/config.json", provider: { pool: { npm: "@ai-sdk/openai-compatible", name: "POOL · várias APIs com fallback",
@@ -177,20 +272,24 @@ function connect() {
   const generic = (k) => JSON.stringify({ baseURL: base, apiKey: k, model: "pool-auto", models: ids }, null, 2);
   const env = (k) => `OPENAI_BASE_URL=${base}\nOPENAI_API_BASE=${base}\nOPENAI_API_KEY=${k}\nOPENAI_MODEL=pool-auto`;
   const curl = (k) => `curl ${base}/chat/completions \\\n  -H "Authorization: Bearer ${k}" -H "Content-Type: application/json" \\\n  -d '{"model":"pool-auto","messages":[{"role":"user","content":"oi"}]}'`;
-  const block = (title, hint, fn, file) => {
-    const pre = h("pre", { class: "code" }, fn("<SUA_CHAVE>"));
-    return h("div", { class: "card" }, h("div", { class: "row" }, h("b", { class: "grow" }, title),
-      h("button", { onclick: (e) => copy(fn(key), e.target) }, "Copiar com a chave"), h("button", { onclick: (e) => copy(fn("<SUA_CHAVE>"), e.target) }, "Copiar sem a chave"),
+  const block = (title, hint, fn, file) => h("div", { class: "card block" }, h("div", { class: "row" }, h("b", { class: "grow" }, title),
+      h("button", { onclick: (e) => copy(fn(key), e.currentTarget) }, "Copiar com a chave"), h("button", { onclick: (e) => copy(fn("<SUA_CHAVE>"), e.currentTarget) }, "Copiar sem a chave"),
       file ? h("button", { onclick: () => { const a = h("a", { href: URL.createObjectURL(new Blob([fn(key)], { type: "application/json" })), download: file }); a.click(); } }, "Baixar") : null),
-      h("div", { class: "mut", style: "font-size:12px;margin:4px 0 8px" }, hint), pre);
-  };
-  return h("div", {}, h("h2", {}, "Usar em outras plataformas"),
-    h("div", { class: "mut", style: "font-size:13px" }, "Qualquer programa que aceite uma API “compatível com OpenAI” funciona: informe a URL base, a chave e o modelo pool-auto. A lista de modelos abaixo acompanha o que está cadastrado agora."),
+    h("div", { class: "mut", style: "font-size:12px;margin:4px 0 10px" }, hint), h("pre", { class: "code" }, fn("<SUA_CHAVE>")));
+  return h("div", {}, page("Conectar", "Conectar", "Qualquer programa que aceite uma API compatível com OpenAI: URL base, chave e o modelo pool-auto."),
     block("OpenCode (opencode.jsonc)", "Junte o bloco “pool” dentro de “provider” do seu arquivo. A chave pode ser trocada por {file:caminho/da/chave}.", opencode, "opencode-pool.json"),
     block("Genérico (Cline, Continue, Cursor, Open WebUI, LibreChat...)", "URL base, chave e modelo.", generic, "pool-conexao.json"),
     block("Variáveis de ambiente", "Para ferramentas e SDKs que leem as variáveis padrão da OpenAI.", env),
     block("curl (teste rápido)", "Cole no terminal para testar.", curl));
 }
 
+function render() {
+  document.querySelectorAll(".modal").forEach((m) => m.remove());
+  if (!key) return $app.replaceChildren(login());
+  const pages = { inicio, provedores, chamadas, conectar };
+  $app.replaceChildren(h("div", { class: "shell" }, sidebar(), h("main", { class: "content" }, pages[view()]())));
+}
+
+window.addEventListener("hashchange", render);
 if (key) load().catch(() => render()); else render();
-setInterval(() => { if (key && !document.querySelector(".modal")) load().catch(() => {}); }, 15000);
+setInterval(() => { if (key && !document.querySelector(".modal") && !document.activeElement?.matches("select, input")) load().catch(() => {}); }, 15000);
