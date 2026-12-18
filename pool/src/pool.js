@@ -25,6 +25,10 @@ function lastUsage(tail) {
   for (const m of String(tail).matchAll(/"usage"\s*:\s*(\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\})/g)) { try { u = JSON.parse(m[1]); } catch {} }
   return u;
 }
+// 503 de "ocupado/fila cheia" é do provedor inteiro, não do modelo: trocar de modelo no mesmo provedor não adianta.
+const BUSY = /busy|queue|overload|capacity|temporarily unavailable|admission|try again later/i;
+const STICKY_MS = 30 * 60000;
+export const STRATEGIES = ["ordem", "rodizio", "rapido"];
 const retryMs = (h) => { const n = Number(h); return Number.isFinite(n) && n > 0 ? Math.min(n * 1000, 600000) : 0; };
 
 export class Pool {
@@ -36,6 +40,10 @@ export class Pool {
     this.stats = new Map();    // id -> {ok, fail, lastOk, lastError, lastMs}
     this.log = store.log;      // mesmo array do Store (persistido em data/log.json)
     this.bal = new Map();      // id -> saldo consultado no provedor {at, usd, tokens}
+    this.trip = new Map();     // id -> {until, reason, n}   disjuntor do provedor inteiro (ocupado ou falhas seguidas)
+    this.sticky = new Map();   // sessão -> {id, model, t}   a conversa fica no provedor que respondeu
+    this.lat = new Map();      // "id|modelo" -> tempo médio (ms) até a resposta/primeiro pedaço
+    this.rr = 0;               // vez do rodízio
   }
   pairs() {
     return this.store.providers.filter((p) => p.enabled)
@@ -50,15 +58,25 @@ export class Pool {
       const v = all.filter((x) => x.p.vision?.includes(x.model));
       if (v.length) all = v;
     }
-    if (!requested || requested === "pool-auto" || requested === "pool-visao") return all;
+    if (!requested || requested === "pool-auto" || requested === "pool-visao") return this.arrange(all);
     const hit = all.filter((x) => requested === `${x.p.name}/${x.model}` || requested === x.model);
     if (!hit.length) return all;
     return this.store.settings.fallbackAoEscolher ? [...hit, ...all.filter((x) => !hit.includes(x))] : hit;
+  }
+  // Estratégia do pool-auto/pool-visao: ordem do painel, rodízio entre provedores, ou o mais rápido primeiro.
+  arrange(all) {
+    const st = this.store.settings.estrategia;
+    if (st === "rapido") return [...all].sort((a, b) => (this.lat.get(`${a.p.id}|${a.model}`) ?? 0) - (this.lat.get(`${b.p.id}|${b.model}`) ?? 0));
+    if (st !== "rodizio") return all;
+    const ids = [...new Set(all.map((x) => x.p.id))]; if (ids.length < 2) return all;
+    const k = this.rr++ % ids.length, rot = [...ids.slice(k), ...ids.slice(0, k)];
+    return rot.flatMap((id) => all.filter((x) => x.p.id === id));
   }
   // Devolve o motivo de estar indisponível, ou null se está livre.
   busy(p, model) {
     const t = this.now();
     const b = this.blocked.get(p.id); if (b && b.until > t) return b.reason;
+    const tr = this.trip.get(p.id); if (tr && tr.until > t) return tr.reason;
     const c = this.cool.get(`${p.id}|${model}`); if (c && c.until > t) return c.reason;
     if (p.rpm > 0) {
       const h = (this.hits.get(p.id) || []).filter((x) => t - x < 60000);
@@ -69,14 +87,24 @@ export class Pool {
   }
   stat(p) { if (!this.stats.has(p.id)) this.stats.set(p.id, { ok: 0, fail: 0 }); return this.stats.get(p.id); }
   markOk(p, model, ms, ctx) {
-    this.cool.delete(`${p.id}|${model}`);
+    const key = `${p.id}|${model}`, l = this.lat.get(key);
+    this.cool.delete(key); this.trip.delete(p.id); this.stat(p).streak = 0;
+    this.lat.set(key, l == null ? ms : Math.round(l * 0.7 + ms * 0.3));
     Object.assign(this.stat(p), { lastOk: this.now(), lastMs: ms }); this.stat(p).ok++;
     this.record(p, model, true, 200, ms, "", ctx);
   }
   markFail(p, model, e, ms, ctx) {
     const t = this.now(), key = `${p.id}|${model}`, s = e.status;
     const st = this.stat(p); st.fail++; st.lastError = `${s || "rede"}: ${e.msg}`.slice(0, 160);
-    if (s === 401) this.blocked.set(p.id, { until: t + 600000, reason: "chave recusada (401)" });
+    const busy = (s === 503 || s === 529) && BUSY.test(e.msg || "");
+    if (s !== 400 && s !== 422 && s !== 404) st.streak = (st.streak || 0) + 1;
+    // Disjuntor: provedor ocupado, ou 3 falhas seguidas em qualquer modelo dele -> o provedor inteiro descansa 15 s, 30 s, 60 s... até 2 min.
+    if (busy || st.streak >= 3) {
+      const n = (this.trip.get(p.id)?.n || 0) + 1;
+      this.trip.set(p.id, { until: t + Math.min(15000 * 2 ** (n - 1), 120000), reason: busy ? `provedor ocupado (${s})` : `${st.streak} falhas seguidas`, n });
+    }
+    if (busy) { /* o modelo não tem culpa: não entra em descanso próprio */ }
+    else if (s === 401) this.blocked.set(p.id, { until: t + 600000, reason: "chave recusada (401)" });
     else if (s === 402 || s === 403) this.cool.set(key, { until: t + 600000, reason: `sem acesso/saldo (${s})`, fails: 1 });
     else if (s === 429) this.cool.set(key, { until: t + (retryMs(e.retryAfter) || 30000), reason: "limite do provedor (429)", fails: 1 });
     else if (s === 404) this.cool.set(key, { until: t + 300000, reason: "modelo não encontrado (404)", fails: 1 });
@@ -147,6 +175,12 @@ export class Pool {
   // Tenta em ordem. Se tudo estiver "descansando", força até 3 tentativas ignorando o descanso (só não força chave recusada).
   async route(body, signal, who = {}) {
     const order = this.order(body.model, body), attempts = [], ctx = { ...who, req: body.model || "" };
+    // Afinidade: a mesma sessão volta para o provedor/modelo que respondeu por último (só no pool-auto/pool-visao).
+    const auto = !body.model || body.model === "pool-auto" || body.model === "pool-visao", stk = ctx.sid && this.sticky.get(ctx.sid);
+    if (auto && stk && this.now() - stk.t < STICKY_MS) {
+      const i = order.findIndex((x) => x.p.id === stk.id && x.model === stk.model);
+      if (i > 0) order.unshift(...order.splice(i, 1));
+    }
     for (const force of [false, true]) {
       let tried = 0;
       for (const { p, model } of order) {
@@ -159,6 +193,7 @@ export class Pool {
         const t0 = this.now(), r = await this.attempt(p, model, body, signal, sid), ms = this.now() - t0;
         if (!r.err) {
           this.markOk(p, model, ms, { ...ctx, tent: tried });
+          if (ctx.sid) { this.sticky.set(ctx.sid, { id: p.id, model, t: this.now() }); if (this.sticky.size > 500) this.sticky.delete(this.sticky.keys().next().value); }
           const inChars = JSON.stringify(body.messages || []).length;
           const finish = r.json ? () => this.account(p, model, r.json.usage, inChars, JSON.stringify(r.json.choices).length)
             : (tail, bytes) => this.account(p, model, lastUsage(tail), inChars, bytes);
@@ -195,7 +230,9 @@ export class Pool {
     let remaining = null, source = null;
     if (p.saldoAuto && bal?.tokens != null) { remaining = bal.tokens; source = "provedor"; }
     else if (p.quota) { remaining = Math.max(0, p.quota.tokens - (used.total - p.quota.asOfTotal)); source = "informado"; }
-    return { blocked: b?.until > t ? b.reason : null, cooling, ...this.stat(p), used, remaining, source, balanceError: p.saldoAuto ? bal?.error || null : null };
+    const tr = this.trip.get(p.id), lat = p.models.map((m) => this.lat.get(`${p.id}|${m}`)).filter((x) => x != null);
+    return { blocked: b?.until > t ? b.reason : null, tripped: tr?.until > t ? { reason: tr.reason, seconds: Math.ceil((tr.until - t) / 1000) } : null,
+      avgMs: lat.length ? Math.round(lat.reduce((a, x) => a + x, 0) / lat.length) : null, cooling, ...this.stat(p), used, remaining, source, balanceError: p.saldoAuto ? bal?.error || null : null };
   }
-  resetCooldowns() { this.cool.clear(); this.blocked.clear(); }
+  resetCooldowns() { this.cool.clear(); this.blocked.clear(); this.trip.clear(); }
 }

@@ -38,6 +38,7 @@ function stateOf(p) {
   const s = p.state;
   if (!p.enabled) return ["", "desligado"];
   if (s.blocked) return ["bad", s.blocked];
+  if (s.tripped) return ["warn", `${s.tripped.reason} — volta em ${s.tripped.seconds}s`];
   if (s.cooling.length >= Math.max(1, p.models.length)) return ["warn", "em descanso"];
   if (s.lastError && (!s.lastOk || s.lastOk < 1)) return ["bad", s.lastError];
   return s.ok ? ["ok", "funcionando"] : p.state.used.calls ? ["", "sem chamadas desde o reinício"] : ["", "nunca usado"];
@@ -57,7 +58,7 @@ function card(p, i) {
     h("div", { class: "mut url" }, p.baseURL),
     h("div", { class: "chips" }, p.models.length ? p.models.map((m) => { const c = p.state.cooling.find((x) => x.model === m); return h("span", { class: "chip" + (c ? " cool" : ""), title: c ? `${c.reason} — volta em ${c.seconds}s` : "" }, c ? `${m} (${c.seconds}s)` : m); }) : h("span", { class: "mut" }, "nenhum modelo cadastrado")),
     usageRow(p),
-    h("div", { class: "mut foot" }, `chave ${p.keyMask} · ${p.rpm ? p.rpm + " chamadas/min" : "sem limite local"} · ok ${p.state.ok} / falhas ${p.state.fail} · último sucesso ${ago(p.state.lastOk)}${p.state.lastError ? " · último erro: " + p.state.lastError : ""}`),
+    h("div", { class: "mut foot" }, `chave ${p.keyMask} · ${p.rpm ? p.rpm + " chamadas/min" : "sem limite local"} · ok ${p.state.ok} / falhas ${p.state.fail}${p.state.avgMs != null ? " · tempo médio " + (p.state.avgMs / 1000).toFixed(1).replace(".", ",") + " s" : ""} · último sucesso ${ago(p.state.lastOk)}${p.state.lastError ? " · último erro: " + p.state.lastError : ""}`),
     h("div", { class: "row", style: "margin-top:12px" }, btn("Apagar provedor", async () => { if (confirm(`Apagar "${p.name}"?`)) { await api(`/admin/providers/${p.id}`, "DELETE"); await load(); } }, "del")));
   const tog = h("button", { class: "ic chev" + (isOpen ? " open" : ""), title: "Mostrar detalhes", onclick: (e) => { body.hidden = !body.hidden; e.currentTarget.classList.toggle("open", !body.hidden); body.hidden ? openCards.delete(p.id) : openCards.add(p.id); } }, "›");
   return h("div", { class: "card st-" + (cls || "idle") + (p.enabled ? "" : " off") },
@@ -128,11 +129,16 @@ async function render() {
   if (!key) return $app.replaceChildren(login());
   const url = `${location.origin}/v1`, fb = h("input", { type: "checkbox", checked: data.settings.fallbackAoEscolher });
   fb.addEventListener("change", () => api("/admin/settings", "PUT", { fallbackAoEscolher: fb.checked }));
+  const est = h("select", {}, [["ordem", "Ordem da lista (de cima para baixo)"], ["rodizio", "Rodízio entre provedores (divide a carga)"], ["rapido", "O mais rápido primeiro (tempo médio medido)"]]
+    .map(([v, t]) => h("option", { value: v, selected: (data.settings.estrategia || "ordem") === v }, t)));
+  est.addEventListener("change", () => api("/admin/settings", "PUT", { estrategia: est.value }).then(load));
   const head = h("div", { class: "card hero" }, h("h1", {}, "Pool de APIs"),
-    h("p", { class: "mut" }, "Uma saída só: se um provedor falhar, a chamada vai para o próximo da lista (de cima para baixo)."),
+    h("p", { class: "mut" }, "Uma saída só: se um provedor falhar, a chamada vai para o próximo. Provedor ocupado ou com 3 falhas seguidas descansa inteiro por alguns segundos."),
     h("div", { class: "row" }, h("span", { class: "mut" }, "URL:"), h("code", {}, url), h("button", { onclick: (e) => copy(url, e.target) }, "Copiar"),
       h("span", { class: "mut" }, "Modelos:"), h("code", {}, "pool-auto"), h("code", {}, "pool-visao"), h("span", { class: "mut" }, "Chave:"), h("button", { onclick: (e) => copy(key, e.target) }, "Copiar chave")),
-    h("label", { style: "display:flex;gap:8px;align-items:center;color:var(--tx)" }, fb, "Se eu escolher um modelo específico e ele falhar, usar os outros"));
+    h("label", { style: "display:flex;gap:8px;align-items:center;color:var(--tx)" }, fb, "Se eu escolher um modelo específico e ele falhar, usar os outros"),
+    h("div", { class: "row" }, h("span", { class: "mut" }, "Estratégia do pool-auto:"), est,
+      h("span", { class: "mut", style: "font-size:12px" }, "A mesma conversa continua no provedor que respondeu por último enquanto ele estiver bem.")));
   const logBox = h("div", {}, await logTable().catch(() => h("div", { class: "mut" }, "sem registros")));
   $app.replaceChildren(head, summary(), h("h2", {}, "Últimas chamadas"), logBox, h("div", { class: "row", style: "margin-top:18px" }, h("h2", { class: "grow" }, "Provedores (ordem de prioridade)"),
     h("button", { onclick: async () => { await api("/admin/reset", "POST"); await load(); } }, "Zerar descansos"), h("button", { class: "pri", onclick: () => form() }, "+ Adicionar")),

@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Store } from "./store.js";
-import { Pool, ThinkFilter } from "./pool.js";
+import { Pool, ThinkFilter, STRATEGIES } from "./pool.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STATIC = { "/": ["index.html", "text/html; charset=utf-8"], "/app.js": ["app.js", "text/javascript; charset=utf-8"], "/style.css": ["style.css", "text/css; charset=utf-8"] };
@@ -121,7 +121,12 @@ export function createServer({ store, pool }) {
     }
     if (rec === "log" && m === "GET") return json(res, 200, { log: pool.log });
     if (rec === "reset" && m === "POST") { pool.resetCooldowns(); return json(res, 200, { ok: true }); }
-    if (rec === "settings" && m === "PUT") { store.settings.fallbackAoEscolher = !!(await body(req, 1e4)).fallbackAoEscolher; store.save(); return json(res, 200, store.settings); }
+    if (rec === "settings" && m === "PUT") {
+      const b = await body(req, 1e4);
+      if (b.fallbackAoEscolher !== undefined) store.settings.fallbackAoEscolher = !!b.fallbackAoEscolher;
+      if (b.estrategia !== undefined) { if (!STRATEGIES.includes(b.estrategia)) return json(res, 400, { error: { message: "Estratégia: ordem, rodizio ou rapido." } }); store.settings.estrategia = b.estrategia; }
+      store.save(); return json(res, 200, store.settings);
+    }
     json(res, 404, { error: { message: "Rota não encontrada." } });
   }
 

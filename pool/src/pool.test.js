@@ -20,6 +20,7 @@ function fake(mode) {
       if (mode === "ok") { res.setHeader("Content-Type", "application/json"); return res.end(JSON.stringify({ choices: [{ message: { content: `ok-${j.model}` } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })); }
       if (mode === "empty") { res.setHeader("Content-Type", "application/json"); return res.end("{}"); }
       if (mode === "stream") { res.setHeader("Content-Type", "text/event-stream"); res.write('data: {"choices":[{"delta":{"content":"a"}}]}\n\n'); return res.end("data: [DONE]\n\n"); }
+      if (mode === "busy") { res.statusCode = 503; return res.end('{"error":{"message":"The service is busy and the admission queue is full."}}'); }
       res.statusCode = Number(mode); res.end("falhou");
     });
   });
@@ -122,4 +123,37 @@ test("remove <think> do texto, mesmo partido entre chunks", () => {
   assert.equal(stripThink("<think>pensando\n</think>\n\nBom dia!"), "Bom dia!");
   const f = new ThinkFilter(), o = ["<thi", "nk>x</th", "ink>\n\nOl", "á"].map((c) => f.feed(c)).join("");
   assert.equal(o, "Olá");
+});
+
+test("provedor ocupado (503 busy) descansa inteiro: não tenta os outros modelos dele", async () => {
+  const a = await fake("busy"), b = await fake("ok");
+  const { pool } = mk([prov("A", a, { models: ["m1", "m2", "m3"] }), prov("B", b)]);
+  assert.equal((await pool.route({ messages: [] })).via.provider, "B");
+  assert.equal(a.calls, 1, "só um modelo do A foi tentado");
+  assert.match(pool.state(pool.store.providers[0]).tripped.reason, /ocupado/);
+  assert.equal(pool.state(pool.store.providers[0]).cooling.length, 0, "o modelo não leva a culpa");
+});
+test("3 falhas seguidas em modelos diferentes desligam o provedor por um tempo", async () => {
+  const a = await fake("500"), b = await fake("ok");
+  const { pool } = mk([prov("A", a, { models: ["m1", "m2", "m3", "m4"] }), prov("B", b)]);
+  await pool.route({ messages: [] });
+  assert.equal(a.calls, 3); assert.match(pool.state(pool.store.providers[0]).tripped.reason, /3 falhas/);
+});
+test("afinidade: a mesma sessão volta para o provedor que respondeu, mesmo no rodízio", async () => {
+  const a = await fake("ok"), b = await fake("ok");
+  const { pool, store } = mk([prov("A", a), prov("B", b)]); store.settings.estrategia = "rodizio";
+  const first = (await pool.route({ model: "pool-auto", messages: [] }, undefined, { sid: "s1" })).via.provider;
+  for (let i = 0; i < 3; i++) assert.equal((await pool.route({ model: "pool-auto", messages: [] }, undefined, { sid: "s1" })).via.provider, first);
+});
+test("rodízio alterna entre provedores quando não há sessão", async () => {
+  const a = await fake("ok"), b = await fake("ok");
+  const { pool, store } = mk([prov("A", a), prov("B", b)]); store.settings.estrategia = "rodizio";
+  const got = []; for (let i = 0; i < 4; i++) got.push((await pool.route({ messages: [] })).via.provider);
+  assert.deepEqual(got, ["A", "B", "A", "B"]);
+});
+test("o mais rápido primeiro usa o tempo médio medido", async () => {
+  const a = await fake("ok"), b = await fake("ok");
+  const { pool, store } = mk([prov("A", a), prov("B", b)]); store.settings.estrategia = "rapido";
+  pool.lat.set("A|m1", 5000); pool.lat.set("B|m1", 300);
+  assert.equal((await pool.route({ messages: [] })).via.provider, "B");
 });

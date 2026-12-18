@@ -36,6 +36,14 @@ No fim do painel, "Usar em outras plataformas" mostra o JSON pronto (OpenCode e 
 | 404 | próximo; o modelo descansa 5 min |
 | 400 / 422 | próximo, sem descanso (o erro é do pedido) |
 | tudo descansando | tenta mesmo assim até 3 (menos chave recusada) |
+| 503 "ocupado / fila cheia" (busy, queue, overload) | o **provedor inteiro** descansa 15 s, 30 s, 60 s... (máx. 2 min) e vai direto para o próximo provedor, sem tentar os outros modelos dele |
+| 3 falhas seguidas no mesmo provedor (qualquer modelo) | mesmo descanso do provedor inteiro; o primeiro sucesso zera |
+
+## Estratégia e afinidade
+
+- **Estratégia do `pool-auto`/`pool-visao`** (topo do painel): *ordem* (de cima para baixo, padrão), *rodízio* (cada pedido começa por um provedor diferente, divide a carga entre cotas grátis) ou *o mais rápido primeiro* (tempo médio medido por modelo; modelos ainda sem medida são tentados para entrar na conta).
+- **Afinidade de sessão:** pedidos com o mesmo `X-OpenCode-Session-Id` (ou `X-Session-Id`) voltam para o provedor/modelo que respondeu por último, por até 30 min, enquanto ele estiver bem. Importante para as pontes de navegador, que guardam a conversa na aba. Vale só para `pool-auto`/`pool-visao`.
+- Disjuntor, estratégia e afinidade vieram de ideias do [OmniRoute](https://github.com/cheaper-inference/OmniRoute) (MIT), reescritas aqui sem dependências.
 
 - **Limite por minuto** (campo do provedor): o pool conta as próprias chamadas e pula o provedor sem chamá-lo quando chega no limite. Use para planos tipo "20 RPM".
 - **Streaming:** o fallback só vale até o primeiro pedaço da resposta. Se o provedor cair no meio do stream, a conexão termina.

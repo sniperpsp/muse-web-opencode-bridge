@@ -43,7 +43,7 @@ export class Store {
     }
   }
   load() {
-    const base = { providers: [], settings: { fallbackAoEscolher: true } };
+    const base = { providers: [], settings: { fallbackAoEscolher: true, estrategia: "ordem" } };
     try {
       const d = JSON.parse(fs.readFileSync(this.file, "utf8"));
       return { providers: d.providers || [], settings: { ...base.settings, ...d.settings } };
