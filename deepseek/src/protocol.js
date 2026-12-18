@@ -339,6 +339,15 @@ export function composerText(prompt) {
   return "(Neste texto, ⏎ representa uma quebra de linha.) " + prompt.replace(/\n{2,}/g, " ⏎⏎ ").replace(/\n/g, " ⏎ ");
 }
 
+// Prompt grande demais para colar no campo: vai inteiro num .txt anexado e o campo leva só um aviso curto
+// mais o FIM do prompt (onde ficam as instruções da vez), porque o site lê só o começo de arquivos muito longos.
+export function splitForAttachment(prompt, inlineMax, tailChars = 2500) {
+  if (prompt.length <= inlineMax) return { text: prompt, file: null };
+  const tail = prompt.slice(-tailChars);
+  const text = `O contexto completo desta chamada está no arquivo anexo contexto.txt. Leia o arquivo inteiro e siga as instruções dele. Se o arquivo vier cortado, o final dele é este (siga também):\n\n--- FINAL DO ARQUIVO ---\n${tail}`;
+  return { text, file: { name: "contexto.txt", mimeType: "text/plain", buffer: Buffer.from(prompt, "utf8") } };
+}
+
 // Roda dentro da página do DeepSeek (enviada como texto): não pode usar nada fora do corpo da função.
 // O OpenCode exige o resumo de compactação com "## Seção" e "- item"; innerText perde esses marcadores.
 export function toMarkdown(root) {
