@@ -46,6 +46,15 @@ async function api(path, method = "GET", body) {
   return j;
 }
 const ago = (t) => { if (!t) return "nunca"; const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `${s}s atrás` : s < 3600 ? `${Math.round(s / 60)} min atrás` : `${Math.round(s / 3600)} h atrás`; };
+// Formato de uso escolhido no painel: OpenAI (/v1/chat/completions) ou Anthropic (/v1/messages, Claude Code).
+let formato = localStorage.getItem("pool-formato") === "anthropic" ? "anthropic" : "openai";
+const seletorFormato = () => {
+  const s = h("select", { title: "Formato da API que o seu programa usa" }, [["openai", "OpenAI (OpenCode, Cursor…)"], ["anthropic", "Anthropic (Claude Code)"]]
+    .map(([v, t]) => h("option", { value: v, selected: formato === v }, t)));
+  s.addEventListener("change", () => { formato = s.value; localStorage.setItem("pool-formato", formato); render(); });
+  return s;
+};
+const claudeCmd = (k) => `ANTHROPIC_BASE_URL=${location.origin} ANTHROPIC_API_KEY=${k} claude --continue`;
 const copy = (txt, btn) => navigator.clipboard.writeText(txt).then(() => { const o = btn.textContent; btn.textContent = "Copiado"; setTimeout(() => (btn.textContent = o), 1200); });
 const num = (n) => (n == null ? "—" : n >= 1e9 ? (n / 1e9).toFixed(2).replace(".", ",") + " bi" : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace(".", ",") + " mi" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e5 ? 0 : 1).replace(".", ",") + " mil" : String(n));
 // Erro dos provedores vem como JSON: mostra só a mensagem.
@@ -122,7 +131,7 @@ function inicio() {
   const est = h("select", { title: "Estratégia do pool-auto" }, [["ordem", "Ordem da lista"], ["rodizio", "Rodízio entre provedores"], ["rapido", "O mais rápido primeiro"]]
     .map(([v, t]) => h("option", { value: v, selected: (data.settings.estrategia || "ordem") === v }, t)));
   est.addEventListener("change", () => api("/admin/settings", "PUT", { estrategia: est.value }).then(load));
-  const url = `${location.origin}/v1`;
+  const anth = formato === "anthropic", url = anth ? location.origin : `${location.origin}/v1`;
   const health = on.length ? on.map((p) => { const [cls, label] = stateOf(p);
     return h("div", { class: "health" }, h("span", { class: "dot " + cls }), avatar(p.name), h("div", { class: "nm" }, h("b", {}, p.name), h("div", { title: label }, label)),
       h("span", { class: "ms", title: "tempo médio de resposta" }, secs(p.state.avgMs)), h("span", { class: "ms" }, `${p.state.ok}✓ ${p.state.fail}✗`)); })
@@ -138,8 +147,11 @@ function inicio() {
     h("div", { class: "cols", style: "margin-top:14px" },
       h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("activity"), "Saúde dos provedores"), health),
       h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("route"), "Endpoint"),
+        h("div", { class: "kv" }, h("span", { class: "mut" }, "Formato"), seletorFormato()),
         h("div", { class: "kv" }, h("span", { class: "mut" }, "URL"), h("span", { class: "row" }, h("code", {}, url), h("button", { class: "ic", onclick: (e) => copy(url, e.currentTarget) }, "Copiar"))),
-        h("div", { class: "kv" }, h("span", { class: "mut" }, "Modelos"), h("span", { class: "row" }, h("code", {}, "pool-auto"), h("code", {}, "pool-visao"))),
+        anth ? h("div", { class: "kv" }, h("span", { class: "mut" }, "Modelos"), h("span", { class: "row" }, h("code", {}, "claude-* → pool-auto")))
+          : h("div", { class: "kv" }, h("span", { class: "mut" }, "Modelos"), h("span", { class: "row" }, h("code", {}, "pool-auto"), h("code", {}, "pool-visao"))),
+        anth ? h("div", { class: "kv" }, h("span", { class: "mut" }, "Claude Code"), h("button", { class: "ic", onclick: (e) => copy(claudeCmd(key), e.currentTarget) }, "Copiar comando")) : null,
         h("div", { class: "kv" }, h("span", { class: "mut" }, "Chave"), h("button", { class: "ic", onclick: (e) => copy(key, e.currentTarget) }, ic("key"), "Copiar chave")),
         h("div", { class: "kv" }, h("span", { class: "mut" }, "Estratégia"), est),
         h("label", { class: "check" }, fb, "Modelo escolhido falhou? Usar os outros"),
@@ -276,7 +288,17 @@ function conectar() {
       h("button", { onclick: (e) => copy(fn(key), e.currentTarget) }, "Copiar com a chave"), h("button", { onclick: (e) => copy(fn("<SUA_CHAVE>"), e.currentTarget) }, "Copiar sem a chave"),
       file ? h("button", { onclick: () => { const a = h("a", { href: URL.createObjectURL(new Blob([fn(key)], { type: "application/json" })), download: file }); a.click(); } }, "Baixar") : null),
     h("div", { class: "mut", style: "font-size:12px;margin:4px 0 10px" }, hint), h("pre", { class: "code" }, fn("<SUA_CHAVE>")));
-  return h("div", {}, page("Conectar", "Conectar", "Qualquer programa que aceite uma API compatível com OpenAI: URL base, chave e o modelo pool-auto."),
+  const topo = h("div", { class: "card row", style: "margin-bottom:14px" }, h("b", { class: "grow" }, "Formato da API do seu programa"), seletorFormato());
+  if (formato === "anthropic") {
+    const o = location.origin;
+    const envA = (k) => `export ANTHROPIC_BASE_URL=${o}\nexport ANTHROPIC_API_KEY=${k}\n# opcional: fixar um modelo do pool\n# export ANTHROPIC_MODEL=provedor/modelo`;
+    const curlA = (k) => `curl ${o}/v1/messages \\\n  -H "x-api-key: ${k}" -H "Content-Type: application/json" \\\n  -d '{"model":"pool-auto","max_tokens":100,"messages":[{"role":"user","content":"oi"}]}'`;
+    return h("div", {}, page("Conectar", "Conectar", "Formato Anthropic (/v1/messages): Claude Code e SDKs da Anthropic. Sem /v1 no fim da URL; modelos claude-* viram pool-auto."), topo,
+      block("Claude Code (retomar a conversa pelo pool)", "Cole no terminal. Volte para a assinatura abrindo o claude sem essas variáveis.", claudeCmd),
+      block("Variáveis de ambiente", "Para o Claude Code e SDKs da Anthropic.", envA),
+      block("curl (teste rápido)", "Cole no terminal para testar.", curlA));
+  }
+  return h("div", {}, page("Conectar", "Conectar", "Qualquer programa que aceite uma API compatível com OpenAI: URL base, chave e o modelo pool-auto."), topo,
     block("OpenCode (opencode.jsonc)", "Junte o bloco “pool” dentro de “provider” do seu arquivo. A chave pode ser trocada por {file:caminho/da/chave}.", opencode, "opencode-pool.json"),
     block("Genérico (Cline, Continue, Cursor, Open WebUI, LibreChat...)", "URL base, chave e modelo.", generic, "pool-conexao.json"),
     block("Variáveis de ambiente", "Para ferramentas e SDKs que leem as variáveis padrão da OpenAI.", env),
