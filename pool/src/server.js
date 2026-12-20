@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Store } from "./store.js";
 import { Pool, ThinkFilter, STRATEGIES } from "./pool.js";
+import { toOpenAI, fromOpenAI, StreamAnthropic, estimar, erroAnthropic } from "./anthropic.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STATIC = { "/": ["index.html", "text/html; charset=utf-8"], "/app.js": ["app.js", "text/javascript; charset=utf-8"], "/style.css": ["style.css", "text/css; charset=utf-8"] };
@@ -46,7 +47,8 @@ export function createServer({ store, pool }) {
     const ip = req.socket.remoteAddress, t = Date.now();
     const f = (fails.get(ip) || []).filter((x) => t - x < 60000); fails.set(ip, f);
     if (f.length >= 10) { json(res, 429, { error: { message: "Muitas tentativas. Aguarde 1 minuto." } }, { "Retry-After": "60" }); return false; }
-    const k = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    // Bearer (OpenAI, ANTHROPIC_AUTH_TOKEN) ou x-api-key (ANTHROPIC_API_KEY do Claude Code).
+    const k = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || String(req.headers["x-api-key"] || "");
     if (k && same(k, store.key)) return true;
     f.push(t); json(res, 401, { error: { message: "Chave inválida." } }); return false;
   };
@@ -92,6 +94,37 @@ export function createServer({ store, pool }) {
     } catch (e) {
       if (res.headersSent) { res.end(); return; }
       json(res, 502, { error: { message: e.message, type: "pool_error", attempts: e.attempts || [] } });
+    }
+  }
+
+  // Formato Anthropic (/v1/messages): traduz para OpenAI, usa o mesmo roteamento/fallback e traduz a resposta de volta.
+  async function messages(req, res) {
+    const b = await body(req, 50 * 1024 * 1024);
+    if (!Array.isArray(b.messages)) return json(res, 400, erroAnthropic(400, "Falta 'messages'."));
+    const ctl = new AbortController(); res.on("close", () => { if (!res.writableEnded) ctl.abort(); });
+    const modelo = String(b.model || "pool-auto"), entrada = estimar(b);
+    try {
+      const h = req.headers, ob = toOpenAI(b, pool.pairs().flatMap((x) => [x.model, `${x.p.name}/${x.model}`]));
+      const who = { ip: String(req.socket.remoteAddress || "").replace("::ffff:", "").slice(0, 45), ua: String(h["user-agent"] || "").slice(0, 80),
+        sid: String(h["x-claude-code-session-id"] || h["x-session-id"] || "").slice(0, 40), msgs: b.messages.length, snip: "(anthropic)" };
+      const r = await pool.route(ob, ctl.signal, who);
+      const via = { "X-Pool-Provider": r.via.provider, "X-Pool-Model": r.via.model };
+      if (r.json) return json(res, 200, fromOpenAI(r.json, modelo, entrada), via);
+      res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache", ...via });
+      res.on("close", () => r.stream.reader.cancel().catch(() => {}));
+      const conv = new StreamAnthropic(modelo, entrada), dec = new TextDecoder();
+      let tail = "", bytes = 0, buf = "", done = false;
+      const fim = () => { if (!done) { done = true; r.finish(tail, bytes); } };
+      res.on("close", fim);
+      res.write(conv.inicio());
+      const push = (chunk) => { bytes += chunk.length; const t = dec.decode(chunk, { stream: true }); tail = (tail + t).slice(-6000); buf += t; const ls = buf.split("\n"); buf = ls.pop(); for (const l of ls) res.write(conv.linha(l.replace(/\r$/, ""))); };
+      push(r.stream.first);
+      for (;;) { const c = await r.stream.reader.read(); if (c.done) break; push(c.value); }
+      if (buf) res.write(conv.linha(buf));
+      res.write(conv.final()); res.end(); fim();
+    } catch (e) {
+      if (res.headersSent) { res.end(); return; }
+      json(res, 502, erroAnthropic(502, `${e.message} ${(e.attempts || []).map((a) => `${a.provider}/${a.model}: ${a.status ?? a.skip}`).join("; ")}`.trim()));
     }
   }
 
@@ -146,6 +179,8 @@ export function createServer({ store, pool }) {
         return json(res, 200, { object: "list", data: ids.map((id) => ({ id, object: "model", owned_by: "pool" })) });
       }
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") return await chat(req, res);
+      if (url.pathname === "/v1/messages" && req.method === "POST") return await messages(req, res);
+      if (url.pathname === "/v1/messages/count_tokens" && req.method === "POST") return json(res, 200, { input_tokens: estimar(await body(req, 50 * 1024 * 1024)) });
       if (url.pathname.startsWith("/admin/")) return await admin(req, res, url);
       json(res, 404, { error: { message: "Rota não encontrada." } });
     } catch (e) {

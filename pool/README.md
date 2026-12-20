@@ -15,6 +15,21 @@ cat data/key                        # chave de entrada (painel e clientes)
 - **Modelo específico:** `provedor/modelo` (ou só o id do modelo) vai primeiro; se ele falhar, segue pelos outros (desmarque no painel para não seguir).
 - A resposta traz `X-Pool-Provider` e `X-Pool-Model` com quem respondeu.
 
+## Formato Anthropic (Claude Code)
+
+Além de `/v1/chat/completions`, o pool aceita `POST /v1/messages` e `/v1/messages/count_tokens` no formato da Anthropic. Ele traduz para OpenAI, usa o mesmo fallback e traduz a resposta de volta (texto, imagem, ferramentas e streaming). A chave vale em `x-api-key` ou `Authorization: Bearer`.
+
+```bash
+export ANTHROPIC_BASE_URL=http://127.0.0.1:4380
+export ANTHROPIC_API_KEY=$(cat /mnt/e/muse-opencode-bridge/pool/data/key)
+claude --continue          # retoma a última conversa usando o pool
+unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY   # volta para a assinatura
+```
+
+- Modelos `claude-*` pedidos pelo Claude Code viram `pool-auto`. Para fixar um modelo: `ANTHROPIC_MODEL=provedor/modelo`.
+- Blocos `thinking` e `cache_control` são ignorados. O `<think>` dos provedores é removido.
+- A qualidade depende do modelo que responder: escolha no painel os que lidam bem com ferramentas.
+
 ## Franquia de tokens
 
 - **Consumido:** o pool soma os tokens de cada chamada (campo `usage` da resposta; se o provedor não informar, estima 4 caracteres por token e conta como "estimado"). Fica em `data/usage.json` e sobrevive a reinício.
