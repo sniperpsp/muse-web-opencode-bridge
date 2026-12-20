@@ -78,6 +78,10 @@ test("pedido com imagem e pool-visao só usam modelos marcados como visão", asy
   const { pool } = mk([prov("A", a), prov("B", b, { vision: ["m1"] })]);
   const img = [{ role: "user", content: [{ type: "text", text: "?" }, { type: "image_url", image_url: { url: "data:image/png;base64,AA" } }] }];
   assert.equal((await pool.route({ model: "pool-auto", messages: img })).via.provider, "B");
+  // modelo de visão caiu: segue para os outros em vez de desistir
+  const c = await fake("503"), d = await fake("ok");
+  const { pool: p2 } = mk([prov("D", d), prov("C", c, { vision: ["m1"] })]);
+  assert.equal((await p2.route({ model: "pool-auto", messages: img })).via.provider, "D");
   assert.equal((await pool.route({ model: "pool-visao", messages: [] })).via.provider, "B");
   assert.equal((await pool.route({ model: "pool-auto", messages: [] })).via.provider, "A");
   // print antigo no histórico não prende nos modelos de visão

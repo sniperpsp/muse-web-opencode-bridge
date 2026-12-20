@@ -63,8 +63,9 @@ export class Pool {
     const ultima = [...(body?.messages || [])].reverse().find((m) => m?.role === "user");
     const temImagem = Array.isArray(ultima?.content) && ultima.content.some((c) => c?.type === "image_url" || c?.type === "image");
     if (requested === "pool-visao" || temImagem) {
+      // Quem lê imagem vai primeiro; os outros ficam de reserva (recebem "[imagem]" no lugar, ver semImagem).
       const v = all.filter((x) => x.p.vision?.includes(x.model));
-      if (v.length) all = v;
+      if (v.length) all = requested === "pool-visao" ? v : [...v, ...all.filter((x) => !v.includes(x))];
     }
     if (!requested || requested === "pool-auto" || requested === "pool-visao") return this.arrange(all);
     const hit = all.filter((x) => requested === `${x.p.name}/${x.model}` || requested === x.model);
