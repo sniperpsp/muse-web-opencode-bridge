@@ -54,7 +54,7 @@ const seletorFormato = () => {
   s.addEventListener("change", () => { formato = s.value; localStorage.setItem("pool-formato", formato); render(); });
   return s;
 };
-const claudeCmd = (k) => `ANTHROPIC_BASE_URL=${location.origin} ANTHROPIC_API_KEY=${k} claude --continue`;
+const claudeCmd = (k) => `ANTHROPIC_BASE_URL=${location.origin} ANTHROPIC_AUTH_TOKEN=${k} claude --continue`;
 const copy = (txt, btn) => navigator.clipboard.writeText(txt).then(() => { const o = btn.textContent; btn.textContent = "Copiado"; setTimeout(() => (btn.textContent = o), 1200); });
 const num = (n) => (n == null ? "—" : n >= 1e9 ? (n / 1e9).toFixed(2).replace(".", ",") + " bi" : n >= 1e6 ? (n / 1e6).toFixed(n >= 1e8 ? 0 : 1).replace(".", ",") + " mi" : n >= 1e3 ? (n / 1e3).toFixed(n >= 1e5 ? 0 : 1).replace(".", ",") + " mil" : String(n));
 // Erro dos provedores vem como JSON: mostra só a mensagem.
@@ -291,7 +291,7 @@ function conectar() {
   const topo = h("div", { class: "card row", style: "margin-bottom:14px" }, h("b", { class: "grow" }, "Formato da API do seu programa"), seletorFormato());
   if (formato === "anthropic") {
     const o = location.origin;
-    const envA = (k) => `export ANTHROPIC_BASE_URL=${o}\nexport ANTHROPIC_API_KEY=${k}\n# opcional: fixar um modelo do pool\n# export ANTHROPIC_MODEL=provedor/modelo`;
+    const envA = (k) => `export ANTHROPIC_BASE_URL=${o}\nexport ANTHROPIC_AUTH_TOKEN=${k}\n# opcional: fixar um modelo do pool\n# export ANTHROPIC_MODEL=provedor/modelo`;
     const curlA = (k) => `curl ${o}/v1/messages \\\n  -H "x-api-key: ${k}" -H "Content-Type: application/json" \\\n  -d '{"model":"pool-auto","max_tokens":100,"messages":[{"role":"user","content":"oi"}]}'`;
     return h("div", {}, page("Conectar", "Conectar", "Formato Anthropic (/v1/messages): Claude Code e SDKs da Anthropic. Sem /v1 no fim da URL; modelos claude-* viram pool-auto."), topo,
       block("Claude Code (retomar a conversa pelo pool)", "Cole no terminal. Volte para a assinatura abrindo o claude sem essas variáveis.", claudeCmd),

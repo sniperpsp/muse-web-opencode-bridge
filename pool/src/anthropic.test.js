@@ -93,3 +93,8 @@ test("count_tokens estima", async () => {
   const r = await fetch(`${base}/v1/messages/count_tokens`, { method: "POST", headers: { "x-api-key": test.chave, "content-type": "application/json" }, body: JSON.stringify({ messages: [{ role: "user", content: "x".repeat(400) }] }) });
   assert.ok((await r.json()).input_tokens >= 100);
 });
+
+test("aceita a chave do pool no x-api-key mesmo com outro Bearer (token da assinatura)", async () => {
+  const r = await msg({ model: "x", max_tokens: 10, messages: [{ role: "user", content: "oi" }] }, { authorization: "Bearer sk-ant-oat-da-assinatura", "x-api-key": test.chave });
+  assert.equal(r.status, 200);
+});

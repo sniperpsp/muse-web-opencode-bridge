@@ -21,9 +21,9 @@ Além de `/v1/chat/completions`, o pool aceita `POST /v1/messages` e `/v1/messag
 
 ```bash
 export ANTHROPIC_BASE_URL=http://127.0.0.1:4380
-export ANTHROPIC_API_KEY=$(cat /mnt/e/muse-opencode-bridge/pool/data/key)
+export ANTHROPIC_AUTH_TOKEN=$(cat /mnt/e/muse-opencode-bridge/pool/data/key)
 claude --continue          # retoma a última conversa usando o pool
-unset ANTHROPIC_BASE_URL ANTHROPIC_API_KEY   # volta para a assinatura
+unset ANTHROPIC_BASE_URL ANTHROPIC_AUTH_TOKEN   # volta para a assinatura
 ```
 
 - Modelos `claude-*` pedidos pelo Claude Code viram `pool-auto`. Para fixar um modelo: `ANTHROPIC_MODEL=provedor/modelo`.

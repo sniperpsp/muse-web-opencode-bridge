@@ -48,8 +48,9 @@ export function createServer({ store, pool }) {
     const f = (fails.get(ip) || []).filter((x) => t - x < 60000); fails.set(ip, f);
     if (f.length >= 10) { json(res, 429, { error: { message: "Muitas tentativas. Aguarde 1 minuto." } }, { "Retry-After": "60" }); return false; }
     // Bearer (OpenAI, ANTHROPIC_AUTH_TOKEN) ou x-api-key (ANTHROPIC_API_KEY do Claude Code).
-    const k = (req.headers.authorization || "").replace(/^Bearer\s+/i, "") || String(req.headers["x-api-key"] || "");
-    if (k && same(k, store.key)) return true;
+    // Aceita se qualquer um dos dois bater: o Claude Code pode mandar o token da assinatura num e a chave do pool no outro.
+    const ks = [(req.headers.authorization || "").replace(/^Bearer\s+/i, ""), String(req.headers["x-api-key"] || "")];
+    if (ks.some((k) => k && same(k, store.key))) return true;
     f.push(t); json(res, 401, { error: { message: "Chave inválida." } }); return false;
   };
   // Saldo que a pessoa informa: guarda o consumo medido naquele momento, para descontar só o que gastar depois.
