@@ -80,6 +80,14 @@ test("pedido com imagem e pool-visao só usam modelos marcados como visão", asy
   assert.equal((await pool.route({ model: "pool-auto", messages: img })).via.provider, "B");
   assert.equal((await pool.route({ model: "pool-visao", messages: [] })).via.provider, "B");
   assert.equal((await pool.route({ model: "pool-auto", messages: [] })).via.provider, "A");
+  // print antigo no histórico não prende nos modelos de visão
+  assert.equal((await pool.route({ model: "pool-auto", messages: [...img, { role: "assistant", content: "vi" }, { role: "user", content: "e agora?" }] })).via.provider, "A");
+});
+test("modelo sem visão recebe [imagem] no lugar das imagens", async () => {
+  const { semImagem } = await import("./pool.js");
+  const b = { messages: [{ role: "user", content: [{ type: "text", text: "a" }, { type: "image_url", image_url: { url: "data:x" } }] }] };
+  assert.deepEqual(semImagem(b, false).messages[0].content[1], { type: "text", text: "[imagem]" });
+  assert.equal(semImagem(b, true), b);
 });
 test("conta tokens (real e estimado), desconta do saldo informado e persiste", async () => {
   const a = await fake("ok"), b = await fake("stream");

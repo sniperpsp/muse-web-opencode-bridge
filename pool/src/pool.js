@@ -28,6 +28,12 @@ function lastUsage(tail) {
 // 503 de "ocupado/fila cheia" é do provedor inteiro, não do modelo: trocar de modelo no mesmo provedor não adianta.
 const BUSY = /busy|queue|overload|capacity|temporarily unavailable|admission|try again later/i;
 const STICKY_MS = 30 * 60000;
+// Modelo que não lê imagem: imagens viram o texto "[imagem]" (evita recusa e corpo gigante com prints antigos).
+export function semImagem(body, ve) {
+  if (ve || !body.messages?.some((m) => Array.isArray(m.content) && m.content.some((c) => c?.type === "image_url"))) return body;
+  return { ...body, messages: body.messages.map((m) => !Array.isArray(m.content) ? m
+    : { ...m, content: m.content.map((c) => (c?.type === "image_url" ? { type: "text", text: "[imagem]" } : c)) }) };
+}
 export const STRATEGIES = ["ordem", "rodizio", "rapido"];
 const retryMs = (h) => { const n = Number(h); return Number.isFinite(n) && n > 0 ? Math.min(n * 1000, 600000) : 0; };
 
@@ -53,7 +59,9 @@ export class Pool {
   // Se nenhum estiver marcado/ligado, usa todos (melhor tentar do que recusar).
   order(requested, body) {
     let all = this.pairs();
-    const temImagem = (body?.messages || []).some((m) => Array.isArray(m.content) && m.content.some((c) => c?.type === "image_url" || c?.type === "image"));
+    // Só a última mensagem do usuário conta: print antigo no histórico (comum no Claude Code) não pode prender o pedido nos modelos de visão.
+    const ultima = [...(body?.messages || [])].reverse().find((m) => m?.role === "user");
+    const temImagem = Array.isArray(ultima?.content) && ultima.content.some((c) => c?.type === "image_url" || c?.type === "image");
     if (requested === "pool-visao" || temImagem) {
       const v = all.filter((x) => x.p.vision?.includes(x.model));
       if (v.length) all = v;
@@ -152,7 +160,7 @@ export class Pool {
         method: "POST", signal: ctl.signal,
         // Pontes de navegador (muse/deepseek/chatgpt) exigem um ID de sessão estável por conversa.
         headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json", "User-Agent": "pool-bridge/0.1", ...(sid && { "X-OpenCode-Session-Id": sid }) },
-        body: JSON.stringify({ ...body, model }),
+        body: JSON.stringify({ ...semImagem(body, p.vision?.includes(model)), model }),
       });
       if (!res.ok) return { err: { status: res.status, retryAfter: res.headers.get("retry-after"), msg: (await res.text()).slice(0, 200) } };
       if (body.stream) {
