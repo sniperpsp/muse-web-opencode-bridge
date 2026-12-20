@@ -56,6 +56,9 @@ Depois, selecione `muse/muse-web` no OpenCode. O Chromium pode permanecer sem ja
 
 - `GET /v1/models` lista o modelo `muse-web`.
 - `POST /v1/chat/completions` recebe mensagens no formato Chat Completions, incluindo texto, imagens e áudio.
+- `POST /v1/images/generations` gera imagem pelo Muse no formato OpenAI: `{"prompt": "...", "size": "opcional", "image": ["data:image/png;base64,..."]}` (até 4 referências) → `{"data":[{"b64_json","mime_type"}]}`. A ponte abre a imagem na janela do Muse e devolve a versão cheia (~1600 px), não a miniatura. Leva cerca de 20 s.
+- `POST /v1/videos/generations` gera vídeo pelo Muse no mesmo formato (`prompt`, `size`, `seconds`, `image`) → MP4 1280x720 com áudio em `b64_json`. Leva de 40 s a alguns minutos: use tempo limite de pelo menos 8 min no cliente (o `fetch` do Node desiste em 5 min sem um `Agent` próprio).
+- No chat, imagens e vídeos que o Muse gerar voltam em `message.attachments` (o vídeo é aberto na janela do Muse para pegar o arquivo, não a miniatura). `MUSE_MAX_MEDIA_BYTES` (padrão 40 MB) limita o tamanho.
 - O serviço envia a mensagem pela interface web autenticada, espera a resposta e a devolve ao OpenCode.
 - Para operações locais, o Muse pode solicitar ferramentas que o OpenCode disponibiliza. O OpenCode executa essas ferramentas onde o cliente está rodando (Windows ou WSL), conforme suas permissões; o container não monta nem edita os arquivos do computador diretamente.
 - Cada sessão do OpenCode fica associada à sua própria conversa no Muse. A ponte usa uma aba e processa uma solicitação por vez.

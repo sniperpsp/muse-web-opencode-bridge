@@ -1,4 +1,4 @@
-import { createServer } from "node:http";
+import { createServer, request as httpRequest } from "node:http";
 import { spawn } from "node:child_process";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
@@ -32,7 +32,12 @@ const KEY_FILE = join(APP_DIR, "api-key");
 const SESSION_FILE = join(APP_DIR, "muse-session.json");
 const CONVERSATIONS_FILE = join(APP_DIR, "conversations.json");
 const MAX_REQUEST_BYTES = 28 * 1024 * 1024;
-const MAX_RESPONSE_MEDIA_BYTES = 6 * 1024 * 1024;
+const MAX_RESPONSE_MEDIA_BYTES = Number(process.env.MUSE_MAX_MEDIA_BYTES || 40 * 1024 * 1024);
+// Mídia gerada pelo Muse: botão data-hatch-thread-media / anexo hatch-chat-attachment-presentation-* dentro de uma mensagem.
+// Fica dentro de [data-message-id] para não pegar o vídeo do avatar animado da barra lateral. (A página não tem mais <main>.)
+const MEDIA_SELECTOR = process.env.MUSE_MEDIA_SELECTOR || ["img", "video", "audio"].flatMap((t) => [`[data-message-id] [data-hatch-thread-media] ${t}`, `[data-message-id] [data-testid^="hatch-chat-attachment-presentation"] ${t}`]).concat('[data-message-role="assistant"] a[download]').join(", ");
+// Na conversa o vídeo aparece só como miniatura (img) dentro de hatch-chat-attachment-presentation-video; o arquivo carrega ao abrir.
+const MEDIA_WAIT_KINDS = { image: "hatch-chat-attachment-presentation-image", video: "hatch-chat-attachment-presentation-video" };
 // Local guardrail, not an assertion about the Muse account's quota.
 const MAX_PROMPT_CHARS = Number(process.env.MUSE_MAX_PROMPT_CHARS || 500000);
 const ROTATE_CHARS = Number(process.env.MUSE_ROTATE_CHARS || 250000);
@@ -793,8 +798,9 @@ async function readChatMessages(beforeMessageIds, signal) {
       text: role === "assistant" ? standaloneJson ? jsonCode : text : "",
       markdown: role === "assistant" ? (standaloneJson ? jsonCode : markdown) : "",
       busy: role === "assistant" && (
-        !assistant
-        || assistant.closest('[aria-busy]')?.getAttribute("aria-busy") !== "false"
+        assistant
+          ? assistant.closest('[aria-busy]')?.getAttribute("aria-busy") !== "false"
+          : !group.querySelector('[data-hatch-thread-media], [data-testid^="hatch-chat-attachment-presentation"]')
       ),
     };
     });
@@ -855,6 +861,9 @@ async function waitForResponse(beforeMessageIds, beforeMedia, signal) {
     const reply = currentReply(messages, beforeMessageIds);
     const currentMedia = await readMediaSources(signal);
     const hasNewMedia = currentMedia.some((source) => source && !beforeMedia.includes(source));
+    // Rotas de imagem/vídeo: o texto ("Pronto, aqui está") chega antes da mídia; só termina quando a mídia do tipo pedido aparecer.
+    const want = MEDIA_WAIT_KINDS[als.getStore()?.wantMedia];
+    if (want && !(await readMediaSources(signal, want)).some((source) => source && !beforeMedia.includes(source))) continue;
     let candidate = (als.getStore()?.plain ? reply?.markdown : reply?.text) || "";
     candidate = candidate.replace(/\n{3,}/g, "\n\n").trim();
     if (candidate && !/^(pensando|gerando|aguarde|thinking|generating)[.…]*$/i.test(candidate)) {
@@ -880,13 +889,49 @@ async function waitForResponse(beforeMessageIds, beforeMedia, signal) {
   throw Object.assign(new Error("A resposta do Muse não foi confirmada no prazo de leitura. O envio foi preservado; repetir a mesma chamada retoma a leitura sem reenviar a mensagem."), { status: 503, code: "request_timeout", retryable: true });
 }
 
-async function readMediaSources(signal) {
+async function readMediaSources(signal, tag) {
   if (!curPage()) return [];
   try {
-    return await museBrowserOperation(() => curPage().locator("main img, main audio, main video, main a[download]").evaluateAll((nodes) => nodes.map((node) => node.currentSrc || node.src || node.href || "")), signal, "Ler os anexos do Muse");
+    return await museBrowserOperation(() => curPage().locator(MEDIA_SELECTOR).evaluateAll((nodes, kind) => nodes.filter((node) => !kind || node.closest(`[data-testid="${kind}"]`)).map((node) => node.currentSrc || node.src || node.querySelector?.("source")?.src || node.href || ""), tag), signal, "Ler os anexos do Muse");
   } catch (error) {
     if (signal?.aborted || isBrowserRecoveryError(error)) throw error;
     return [];
+  }
+}
+
+async function openFullMedia(index, signal) {
+  try {
+    const node = curPage().locator(MEDIA_SELECTOR).nth(index);
+    const kind = await node.evaluate((n) => n.closest('[data-testid^="hatch-chat-attachment-presentation"]')?.getAttribute("data-testid") || "");
+    const button = node.locator("xpath=ancestor::*[@data-hatch-thread-media][1]");
+    if (!kind || !(await button.count())) return null;
+    await museBrowserOperation(() => button.click({ timeout: 10000 }), signal, "Abrir a mídia do Muse");
+    const isVideo = kind.endsWith("video");
+    const pick = async () => curPage().evaluate((isVideo) => {
+      const dialog = document.querySelector("[role=dialog]");
+      if (!dialog) return null;
+      if (isVideo) {
+        const v = [...dialog.querySelectorAll("video")].find((x) => (x.currentSrc || x.src) && x.videoWidth);
+        const link = [...dialog.querySelectorAll("a[aria-label], button[aria-label]")].map((x) => x.getAttribute("aria-label")).find((t) => /\.mp4/i.test(t || ""));
+        return v ? { url: v.currentSrc || v.src, mimeType: "video/mp4", name: link ? link.replace(/^Ver\s+/i, "") : "" } : null;
+      }
+      const img = [...dialog.querySelectorAll("img")].filter((x) => x.complete && x.naturalWidth).sort((a, b) => b.naturalWidth - a.naturalWidth)[0];
+      return img ? { url: img.currentSrc || img.src, mimeType: "image/*", width: img.naturalWidth } : null;
+    }, isVideo);
+    // A janela mostra primeiro a miniatura (~500 px) e depois carrega a imagem cheia (1600 px): espera a grande por até 10 s.
+    let found = null;
+    for (let i = 0; i < 40; i++) {
+      await sleep(500);
+      const got = await pick();
+      if (got) found = got;
+      if (found && (isVideo || found.width > 700 || i >= 20)) break;
+    }
+    await curPage().keyboard.press("Escape").catch(() => {});
+    return found;
+  } catch (error) {
+    if (signal?.aborted || isBrowserRecoveryError(error)) throw error;
+    await curPage().keyboard.press("Escape").catch(() => {});
+    return null;
   }
 }
 
@@ -894,13 +939,16 @@ async function collectNewMedia(beforeSources, signal) {
   const attachments = [];
   if (!curPage()) return attachments;
   try {
-    const nodes = await museBrowserOperation(() => curPage().locator("main img, main audio, main video, main a[download]").evaluateAll((elements) => elements.map((node) => ({
-      url: node.currentSrc || node.src || node.href || "",
+    const nodes = await museBrowserOperation(() => curPage().locator(MEDIA_SELECTOR).evaluateAll((elements) => elements.map((node) => ({
+      url: node.currentSrc || node.src || node.querySelector?.("source")?.src || node.href || "",
       name: node.getAttribute("download") || node.getAttribute("alt") || node.getAttribute("aria-label") || "",
       mimeType: node.tagName === "IMG" ? "image/*" : node.tagName === "AUDIO" ? "audio/*" : node.tagName === "VIDEO" ? "video/*" : "application/octet-stream",
     }))), signal, "Coletar anexos novos do Muse");
-    for (const item of nodes) {
+    for (const [index, item] of nodes.entries()) {
       if (!item.url || beforeSources.includes(item.url)) continue;
+      // Miniatura: abre a janela do Muse e usa o arquivo de lá (vídeo só existe ali; imagem vem maior).
+      const full = await openFullMedia(index, signal);
+      if (full) { item.url = full.url; item.mimeType = full.mimeType; if (full.name) item.name = full.name; }
       try {
         let buffer;
         let mimeType = item.mimeType;
@@ -909,10 +957,22 @@ async function collectNewMedia(beforeSources, signal) {
           if (!match) continue;
           mimeType = match[1] || mimeType;
           buffer = Buffer.from(match[2], "base64");
+        } else if (item.url.startsWith("blob:")) {
+          // blob: só existe dentro da página: lê lá e devolve em base64.
+          const got = await museBrowserOperation(() => curPage().evaluate(async ({ src, max }) => {
+            const blob = await (await fetch(src)).blob();
+            if (blob.size > max) return null;
+            const bytes = new Uint8Array(await blob.arrayBuffer());
+            let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+            return { type: blob.type, b64: btoa(bin) };
+          }, { src: item.url, max: MAX_RESPONSE_MEDIA_BYTES }), signal, "Ler a mídia gerada pelo Muse");
+          if (!got) continue;
+          if (got.type) mimeType = got.type;
+          buffer = Buffer.from(got.b64, "base64");
         } else {
           const url = new URL(item.url, curPage().url());
-          if (url.origin !== new URL(curPage().url()).origin) continue;
-          const result = await context.request.get(url.toString(), { timeout: 8000 });
+          if (url.protocol !== "https:" && url.origin !== new URL(curPage().url()).origin) continue;
+          const result = await context.request.get(url.toString(), { timeout: 60000 });
           if (!result.ok()) continue;
           const contentType = result.headers()["content-type"]?.split(";")[0];
           if (contentType) mimeType = contentType;
@@ -1126,6 +1186,36 @@ function sendSse(res, completion) {
   res.end("data: [DONE]\n\n");
 }
 
+// Imagem e vídeo do Muse no formato OpenAI (/v1/images/generations) e no mesmo formato para vídeo (/v1/videos/generations).
+// Cada pedido vira uma conversa nova no Muse pelo mesmo caminho do chat, esperando a mídia do tipo pedido aparecer.
+async function handleMedia(req, res, kind) {
+  if (!apiAuthorized(req)) return sendJson(res, 401, { error: { message: "API key inválida.", type: "authentication_error" } });
+  let body;
+  try { body = JSON.parse(await readBody(req)); } catch { return sendJson(res, 400, { error: { message: "JSON inválido.", type: "invalid_request_error" } }); }
+  const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
+  if (!prompt || prompt.length > 4000) return sendJson(res, 400, { error: { message: "Envie prompt (texto de 1 a 4000 caracteres).", type: "invalid_request_error" } });
+  const refs = (Array.isArray(body.image) ? body.image : body.image ? [body.image] : []).filter((x) => typeof x === "string" && /^data:image\/(png|jpeg|webp);base64,/.test(x)).slice(0, 4);
+  const extra = [body.size && `Proporção/tamanho: ${String(body.size).slice(0, 20)}.`, kind === "video" && body.seconds && `Duração: ${Number(body.seconds) || ""} segundos.`].filter(Boolean).join(" ");
+  const pedido = `${kind === "video" ? "Gere um vídeo" : "Gere uma imagem"} com esta descrição. Não faça perguntas, gere direto.${refs.length ? " Use a(s) imagem(ns) anexada(s) como referência." : ""} ${extra}\n\n${prompt}`;
+  const content = refs.length ? [{ type: "text", text: pedido }, ...refs.map((url) => ({ type: "image_url", image_url: { url } }))] : pedido;
+  // http direto: o fetch do Node desiste se a resposta não começa em 300 s, e vídeo passa disso.
+  const payload = JSON.stringify({ model: "muse-web", messages: [{ role: "user", content }], muse_want_media: kind });
+  const r = await new Promise((resolve) => {
+    const call = httpRequest({ host: "127.0.0.1", port: API_PORT, path: "/v1/chat/completions", method: "POST", headers: { authorization: req.headers.authorization || "", "content-type": "application/json", "content-length": Buffer.byteLength(payload), "x-muse-session-id": `media-${kind}-${randomBytes(8).toString("hex")}` } }, (resp) => {
+      const parts = []; resp.on("data", (d) => parts.push(d));
+      resp.on("end", () => { let json = {}; try { json = JSON.parse(Buffer.concat(parts)); } catch {} resolve({ ok: resp.statusCode < 300, status: resp.statusCode, json }); });
+    });
+    call.on("error", (error) => resolve({ ok: false, status: 502, json: { error: { message: error.message } } }));
+    call.end(payload);
+  });
+  const j = r.json;
+  if (!r.ok) return sendJson(res, r.status || 502, j.error ? j : { error: { message: "O Muse não respondeu.", type: "api_error" } });
+  const message = j.choices?.[0]?.message || {};
+  const items = (message.attachments || []).filter((a) => String(a.mime_type || "").startsWith(kind));
+  if (!items.length) return sendJson(res, 502, { error: { message: `O Muse não devolveu ${kind === "video" ? "vídeo" : "imagem"}. Resposta: ${String(message.content || "").slice(0, 300)}`, type: "api_error", code: "no_media" } });
+  sendJson(res, 200, { created: Math.floor(Date.now() / 1000), provider: "muse", data: items.map((a) => ({ b64_json: a.data, mime_type: a.mime_type, revised_prompt: String(message.content || "").slice(0, 500) })) });
+}
+
 async function handleCompletion(req, res) {
   if (!apiAuthorized(req)) return sendJson(res, 401, { error: { message: "API key inválida.", type: "authentication_error" } });
   let body;
@@ -1166,7 +1256,7 @@ async function handleCompletion(req, res) {
       // Once active, finish and cache the same request even if OpenCode drops its HTTP connection.
       signal = executionDeadline;
       signal.throwIfAborted();
-      return als.run({ page: await slotPage(slot), plain: !toolList(body).length }, async () => {
+      return als.run({ page: await slotPage(slot), plain: !toolList(body).length, wantMedia: body.muse_want_media }, async () => {
       activeRuns.set(sessionId, requestHash);
       setConversation(conversations.get(sessionId) ?? newConversation(sessionId));
       // Guardado com o envio pendente: se o serviço reiniciar, a ponte refaz a chamada sozinha (resumePending).
@@ -1462,6 +1552,7 @@ const server = createServer(async (req, res) => {
     return sendJson(res, 200, { object: "list", data: [{ id: "muse-web", object: "model", created: 0, owned_by: "muse-local", limits: { max_prompt_chars: MAX_PROMPT_CHARS, max_request_bytes: MAX_REQUEST_BYTES, max_messages: 500, timeout_seconds: REQUEST_TIMEOUT_MS / 1000, queue_wait_timeout_seconds: 180, max_queue_waiting: 8 } }] });
   }
   if (req.method === "POST" && url.pathname === "/v1/chat/completions") return handleCompletion(req, res);
+  if (req.method === "POST" && (url.pathname === "/v1/images/generations" || url.pathname === "/v1/videos/generations")) return handleMedia(req, res, url.pathname.includes("video") ? "video" : "image");
   sendJson(res, 404, { error: { message: "Rota não encontrada.", type: "not_found_error" } });
 });
 
