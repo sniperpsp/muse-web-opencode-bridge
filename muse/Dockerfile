@@ -17,6 +17,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
 COPY src ./src
+COPY docs/AGENTES.md ./docs/AGENTES.md
 COPY docker/entrypoint.sh ./docker/entrypoint.sh
 RUN chmod 0755 ./docker/entrypoint.sh
 

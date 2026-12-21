@@ -236,6 +236,14 @@ export function looksLikeToolCall(text) {
 
 // O site às vezes entrega o bloco sem as crases, só com o rótulo na frente: json {"type":"tool_call",...}
 function responseJson(text) {
+  const direto = jsonDireto(text);
+  if (direto.trimStart().startsWith("{") || /^\s*<opencode_tool_call>/i.test(direto)) return direto;
+  // O modelo às vezes escreve uma frase antes ("Vou reler as instruções…") e só depois o bloco da operação; vale o bloco do fim.
+  const fim = /(?:^|\n)\s*(?:```(?:json)?|json)?\s*(\{\s*"type"\s*:\s*"tool_call"[\s\S]*?\})\s*(?:```)?\s*(?:<\/?br\s*\/?>\s*)*$/i.exec(direto);
+  return fim ? fim[1] : direto;
+}
+
+function jsonDireto(text) {
   // O DeepSeek às vezes deixa "</br>" ou texto solto depois do JSON; fica só o objeto, do primeiro "{" ao último "}".
   const unfenced = text.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, "$1").replace(/^json\s*(?=\{)/i, "").replace(/(?:\s*<\/?br\s*\/?>)+\s*$/i, "");
   const trimmed = unfenced.trim();
