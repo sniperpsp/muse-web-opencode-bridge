@@ -6,6 +6,7 @@ import { mkdir, readFile, writeFile, chmod, rename, rm } from "node:fs/promises"
 import { homedir } from "node:os";
 import { createConnection } from "node:net";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 import { conversationMessages, currentReply, finalText, pruneConversations, localTitle, looksLikeToolCall, parseContent, parseToolCall, simpleGreeting } from "./protocol.js";
 import { checkPromptLength, fitHistory, isDeliveryError, isPromptSizeError, needsRotation } from "./protocol.js";
@@ -1546,6 +1547,14 @@ const server = createServer(async (req, res) => {
     // Falha no navegador durante o painel não pode derrubar o processo (antes: rejeição não tratada reiniciava o container).
     try { return await handleControl(req, res, url); }
     catch (error) { return sendJson(res, error.status || 503, { error: error.message || "Falha no painel." }); }
+  }
+  if (req.method === "GET" && url.pathname === "/docs") {
+    // Guia para agentes (sem segredos): o agente lê com `curl http://127.0.0.1:4317/docs` e descobre o que a ponte faz.
+    try {
+      const md = await readFile(fileURLToPath(new URL("../docs/AGENTES.md", import.meta.url)));
+      res.writeHead(200, { "content-type": "text/markdown; charset=utf-8", "content-length": md.length, "cache-control": "no-store", "x-content-type-options": "nosniff" });
+      return res.end(md);
+    } catch { return sendJson(res, 404, { error: { message: "Guia não encontrado nesta imagem.", type: "not_found_error" } }); }
   }
   if (req.method === "GET" && url.pathname === "/v1/models") {
     if (!apiAuthorized(req)) return sendJson(res, 401, { error: { message: "API key inválida.", type: "authentication_error" } });
