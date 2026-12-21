@@ -190,7 +190,11 @@ export function looksLikeToolCall(text) {
 
 // O site às vezes entrega o bloco sem as crases, só com o rótulo na frente: json {"type":"tool_call",...}
 function responseJson(text) {
-  return text.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, "$1").replace(/^json\s*(?=\{)/i, "");
+  const limpo = text.trim().replace(/^```(?:json)?\s*\n?([\s\S]*?)\n?```$/i, "$1").replace(/^json\s*(?=\{)/i, "");
+  if (/^(?:\{|<opencode_tool_call>)/i.test(limpo)) return limpo;
+  // O modelo às vezes escreve uma frase antes ("Vou reler as instruções…") e só depois o bloco da operação; vale o bloco do fim.
+  const fim = /(?:^|\n)\s*(?:```(?:json)?|json)?\s*(\{\s*"type"\s*:\s*"tool_call"[\s\S]*?\})\s*(?:```)?\s*$/i.exec(limpo);
+  return fim ? fim[1] : limpo;
 }
 
 // O modelo às vezes deixa aspas sem escape dentro do "text" e o JSON não fecha; o envelope é fixo, então o miolo sai por regex.

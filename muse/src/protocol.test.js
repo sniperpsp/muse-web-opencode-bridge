@@ -379,3 +379,13 @@ test("guardrail: conversas paradas além do prazo saem; a atual e as com envio p
   assert.deepEqual([...map.keys()], ["atual", "pendente", "sem-data", "nova"]);
   assert.equal(map.get("sem-data").usedAt, 1000);
 });
+
+test("operação depois de uma frase de apresentação ainda é reconhecida", () => {
+  const tools = [{ type: "function", function: { name: "Bash" } }];
+  const texto = 'Vou reler as instruções do relay e seguir com a próxima operação.\n\njson\n{"type":"tool_call","name":"Bash","arguments":{"command":"ls"}}';
+  assert.deepEqual(parseToolCall(texto, tools), { name: "Bash", arguments: { command: "ls" } });
+  assert.ok(looksLikeToolCall(texto));
+  const cercado = 'Certo.\n```json\n{"type":"tool_call","name":"Bash","arguments":{"command":"ls"}}\n```';
+  assert.deepEqual(parseToolCall(cercado, tools), { name: "Bash", arguments: { command: "ls" } });
+  assert.equal(looksLikeToolCall("Resposta normal sem operação."), false);
+});
