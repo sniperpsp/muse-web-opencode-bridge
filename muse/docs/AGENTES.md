@@ -51,7 +51,7 @@ O que o Muse entrega hoje: imagem WebP vertical 1152×2048 (cheia, não miniatur
   o que aparece e o que NÃO aparece. Anexe logo/mascote/arte de apoio em `--ref` (`image`).
 - **Texto e logo exatos: não peça ao Muse.** Ele erra letras. Gere sem texto e componha depois (ffmpeg, HTML, motion).
 - **Confira sempre o arquivo** (abra a imagem, veja o quadro do vídeo). Refaça no máximo 2 vezes com o pedido ajustado.
-- A 1ª chamada às vezes volta sem arquivo (HTTP 502, `code: no_media`). Tente de novo; o script já faz 2 tentativas.
+- Se o Muse recusar ou só responder em texto, a rota devolve em ~20 s HTTP 502 `code: no_media` com a resposta dele na mensagem. A 1ª chamada também às vezes volta sem arquivo (mesmo erro). Tente de novo; o script já faz 2 tentativas.
 - Se o Muse pedir autorização ou responder com recusa, **não insista**: use outra rota ou avise o usuário.
 - Uma chamada por vez: a ponte usa uma aba e enfileira (a fila espera até 8 pedidos; passou disso a ponte recusa).
 

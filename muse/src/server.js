@@ -833,6 +833,8 @@ function isCompleteReply(text) {
 async function waitForResponse(beforeMessageIds, beforeMedia, signal) {
   const started = Date.now();
   let lastText = "";
+  let refusedText = "";
+  let refusedAt = 0;
   let changedAt = 0;
   while (Date.now() - started < REQUEST_TIMEOUT_MS) {
     signal.throwIfAborted();
@@ -864,7 +866,15 @@ async function waitForResponse(beforeMessageIds, beforeMedia, signal) {
     const hasNewMedia = currentMedia.some((source) => source && !beforeMedia.includes(source));
     // Rotas de imagem/vídeo: o texto ("Pronto, aqui está") chega antes da mídia; só termina quando a mídia do tipo pedido aparecer.
     const want = MEDIA_WAIT_KINDS[als.getStore()?.wantMedia];
-    if (want && !(await readMediaSources(signal, want)).some((source) => source && !beforeMedia.includes(source))) continue;
+    if (want && !(await readMediaSources(signal, want)).some((source) => source && !beforeMedia.includes(source))) {
+      // Recusa ou pergunta em texto, sem mídia: o texto parado por 20 s com o Muse ocioso vale como resposta final (a rota devolve no_media com ele), em vez de esperar o prazo todo.
+      const texto = String((als.getStore()?.plain ? reply?.markdown : reply?.text) || "").trim();
+      if (texto && !reply.busy && !/^(pensando|gerando|aguarde|thinking|generating)[.…]*$/i.test(texto)) {
+        if (texto !== refusedText) { refusedText = texto; refusedAt = Date.now(); }
+        else if (Date.now() - refusedAt >= 20000) return texto;
+      }
+      continue;
+    }
     let candidate = (als.getStore()?.plain ? reply?.markdown : reply?.text) || "";
     candidate = candidate.replace(/\n{3,}/g, "\n\n").trim();
     if (candidate && !/^(pensando|gerando|aguarde|thinking|generating)[.…]*$/i.test(candidate)) {
@@ -1197,7 +1207,7 @@ async function handleMedia(req, res, kind) {
   if (!prompt || prompt.length > 4000) return sendJson(res, 400, { error: { message: "Envie prompt (texto de 1 a 4000 caracteres).", type: "invalid_request_error" } });
   const refs = (Array.isArray(body.image) ? body.image : body.image ? [body.image] : []).filter((x) => typeof x === "string" && /^data:image\/(png|jpeg|webp);base64,/.test(x)).slice(0, 4);
   const extra = [body.size && `Proporção/tamanho: ${String(body.size).slice(0, 20)}.`, kind === "video" && body.seconds && `Duração: ${Number(body.seconds) || ""} segundos.`].filter(Boolean).join(" ");
-  const pedido = `${kind === "video" ? "Gere um vídeo" : "Gere uma imagem"} com esta descrição. Não faça perguntas, gere direto.${refs.length ? " Use a(s) imagem(ns) anexada(s) como referência." : ""} ${extra}\n\n${prompt}`;
+  const pedido = `${kind === "video" ? "Gere um VÍDEO" : "Gere uma IMAGEM"}. Gere agora, sem fazer perguntas.${refs.length ? " Use a(s) imagem(ns) anexada(s) como referência." : ""} ${extra}\n\n${prompt}`;
   const content = refs.length ? [{ type: "text", text: pedido }, ...refs.map((url) => ({ type: "image_url", image_url: { url } }))] : pedido;
   // http direto: o fetch do Node desiste se a resposta não começa em 300 s, e vídeo passa disso.
   const payload = JSON.stringify({ model: "muse-web", messages: [{ role: "user", content }], muse_want_media: kind });
