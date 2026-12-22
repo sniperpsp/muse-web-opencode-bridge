@@ -20,6 +20,7 @@ function fake(mode) {
       if (mode === "ok") { res.setHeader("Content-Type", "application/json"); return res.end(JSON.stringify({ choices: [{ message: { content: `ok-${j.model}` } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })); }
       if (mode === "empty") { res.setHeader("Content-Type", "application/json"); return res.end("{}"); }
       if (mode === "stream") { res.setHeader("Content-Type", "text/event-stream"); res.write('data: {"choices":[{"delta":{"content":"a"}}]}\n\n'); return res.end("data: [DONE]\n\n"); }
+      if (mode === "pingerro") { res.setHeader("Content-Type", "text/event-stream"); res.write(": ping\n\n"); return setTimeout(() => res.end('data: {"error":{"message":"The stream was interrupted","code":"LX-503"}}\n\ndata: [DONE]\n\n'), 30); }
       if (mode === "busy") { res.statusCode = 503; return res.end('{"error":{"message":"The service is busy and the admission queue is full."}}'); }
       res.statusCode = Number(mode); res.end("falhou");
     });
@@ -108,6 +109,13 @@ test("conta tokens (real e estimado), desconta do saldo informado e persiste", a
   assert.equal(pool.state(store.providers[0]).remaining, 985); assert.equal(pool.state(store.providers[0]).source, "informado");
   await new Promise((ok) => setTimeout(ok, 1200));
   assert.equal(JSON.parse(fs.readFileSync(store.usageFile, "utf8")).A.total, 15);
+});
+test("stream que manda ': ping' e só depois o erro passa para o próximo provedor", async () => {
+  const a = await fake("pingerro"), b = await fake("stream");
+  const { pool } = mk([prov("A", a), prov("B", b)]);
+  const r = await pool.route({ model: "pool-auto", stream: true, messages: [{ role: "user", content: "oi" }] });
+  assert.equal(r.via.provider, "B");
+  assert.match(Buffer.from(r.stream.first).toString(), /"content":"a"/);
 });
 test("saldo consultado no provedor (US$ x tokens por US$)", async () => {
   const s = http.createServer((req, res) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify({ soft_limit_usd: 59999.5 })); });

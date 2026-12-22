@@ -166,10 +166,16 @@ export class Pool {
       if (!res.ok) return { err: { status: res.status, retryAfter: res.headers.get("retry-after"), msg: (await res.text()).slice(0, 200) } };
       if (body.stream) {
         const reader = res.body.getReader();
-        const first = await reader.read();
-        const head = first.value ? dec.decode(first.value.slice(0, 200)) : "";
-        if (first.done || /^\s*data:\s*\{\s*"error"/.test(head)) { reader.cancel().catch(() => {}); return { err: { status: 502, msg: first.done ? "stream vazio" : head.slice(0, 160) } }; }
-        return { stream: { reader, first: first.value, type: res.headers.get("content-type") || "text/event-stream" } };
+        // Alguns provedores mandam ": ping" (comentário SSE) e só depois o erro: vale o primeiro dado de verdade; os pings ficam guardados e seguem junto.
+        const bufs = []; let acc = "", real = "", done = false;
+        while (!real && !done) {
+          const c = await reader.read();
+          done = c.done;
+          if (c.value) { bufs.push(c.value); acc += dec.decode(c.value, { stream: true }); }
+          real = acc.split("\n").filter((l) => l.trim() && !l.startsWith(":")).join("\n");
+        }
+        if (!real || /^\s*data:\s*\{\s*"error"/.test(real)) { reader.cancel().catch(() => {}); return { err: { status: 502, msg: real ? real.slice(0, 160) : "stream vazio" } }; }
+        return { stream: { reader, first: Buffer.concat(bufs), type: res.headers.get("content-type") || "text/event-stream" } };
       }
       const text = await res.text();
       let json; try { json = JSON.parse(text); } catch { return { err: { status: 502, msg: "resposta não é JSON" } }; }
