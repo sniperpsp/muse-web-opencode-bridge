@@ -1,0 +1,80 @@
+"""Simula o Colab CLI e o pool. Rodar: python3 test_painel.py (não liga nada de verdade)."""
+import json, os, stat, sys, tempfile, threading, time
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+d = Path(tempfile.mkdtemp())
+falso = d / "colab"
+falso.write_text(f"""#!{sys.executable}
+import sys, pathlib
+d = pathlib.Path({str(d)!r}); a = sys.argv[1:]; tem = lambda n: (d / n).exists()
+if a[0] == "logout": (d / "tok").unlink(missing_ok=True); sys.exit()
+if not tem("tok"):
+    print("  https://accounts.google.com/o/oauth2/auth?prompt=consent&x=1", file=sys.stderr, flush=True)
+    print("After approving, Google will display an authorization code.", file=sys.stderr, flush=True)
+    if input() != "4/codigo-certo": sys.exit(1)
+    (d / "tok").touch()
+if a[0] == "usage": print("Current balance: 199.50 compute units\\nUsage rate: 1.20/hr\\nActive assignments: 1")
+if a[0] == "new":
+    import time; time.sleep(1.0 if tem("lento") else 0); (d / "vm").touch()
+if a[0] == "sessions": print("[ia-pool] x | Hardware: T4" if tem("vm") else "[colab] No active sessions found on server.")
+if a[0] == "stop":
+    if tem("trava"): print("backend 503", file=sys.stderr); sys.exit(1)
+    (d / "vm").unlink()
+if a[0] == "exec":
+    if tem("quebra"): print("RuntimeError: sem disco"); sys.exit(1)
+    print("PASSO Baixando", flush=True); print("TUNEL https://abc-def.trycloudflare.com", flush=True)
+""")
+falso.chmod(falso.stat().st_mode | stat.S_IEXEC)
+prov = {"id": "1", "name": "Colab Abliterado", "enabled": False}
+log = []
+
+
+class Pool(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _r(self):
+        n = int(self.headers.get("Content-Length") or 0); b = json.loads(self.rfile.read(n) or b"{}")
+        if self.command == "PUT": prov.update(b)
+        s = json.dumps({"providers": [prov], "log": log}).encode()
+        self.send_response(200); self.send_header("Content-Length", str(len(s))); self.end_headers(); self.wfile.write(s)
+    do_GET = do_PUT = do_POST = _r
+
+
+srv = HTTPServer(("127.0.0.1", 0), Pool); threading.Thread(target=srv.serve_forever, daemon=True).start()
+(d / "key").write_text("k")
+os.environ.update(COLAB_BIN=str(falso), COLAB_PY="/bin/false", POOL_URL=f"http://127.0.0.1:{srv.server_port}", POOL_KEY_FILE=str(d / "key"), ESTADO=str(d / "e.json"), MINUTO="0.02")
+import painel as m
+
+
+def ate(p, fase):
+    for _ in range(200):
+        if p.e["fase"] == fase: return
+        time.sleep(0.05)
+    raise AssertionError(f"esperava {fase}, está {p.e}")
+
+
+p = m.Painel(); p.espera_tunel = lambda u: None
+p.ver_conta(True); assert p.conta["logado"] is False
+assert "select_account" in p.entrar()["url"]
+try: p.codigo("4/codigo-errado"); raise AssertionError("aceitou código errado")
+except m.Erro: pass
+p.entrar(); p.codigo("4/codigo-certo"); assert p.conta["saldo"] == 199.5
+# liga e atualiza o pool
+p.ligar(); ate(p, "ligado"); assert prov["enabled"] and prov["baseURL"] == "https://abc-def.trycloudflare.com/v1"
+try: p.sair(); raise AssertionError("saiu com máquina ligada")
+except m.Erro: pass
+# uso recente segura; sem uso desliga
+p.e["uso"] = 0; log.append({"t": time.time() * 1000 + 300, "provider": "Colab Abliterado", "ok": True}); p.ronda(); assert p.e["fase"] == "ligado"
+log.clear(); p.e["uso"] = 0; p.ronda(); assert p.e["fase"] == "desligado" and not (d / "vm").exists() and prov["enabled"] is False
+# falha ao desligar nunca vira "desligado"; o vigia insiste
+p.ligar(); ate(p, "ligado"); (d / "trava").touch(); p.desligar(esperar=True); assert p.e["fase"] == "falha_desligar"
+assert m.Painel().e["fase"] == "falha_desligar"
+(d / "trava").unlink(); p.ronda(); assert p.e["fase"] == "desligado" and not (d / "vm").exists()
+# preparo quebrou: não deixa máquina ligada
+(d / "quebra").touch(); p.ligar(); time.sleep(0.2); ate(p, "desligado"); assert not (d / "vm").exists() and "sem disco" in p.e["erro"]
+# Colab derrubou a máquina
+(d / "quebra").unlink(); p.ligar(); ate(p, "ligado"); (d / "vm").unlink(); p.e["uso"] = time.time() + 5; p.batida = 0; p.ronda(); assert p.e["fase"] == "desligado" and "encerrou" in p.e["erro"]
+# cancelar enquanto a máquina ainda está nascendo
+(d / "lento").touch(); p.ligar(); time.sleep(0.2); p.desligar(esperar=True); time.sleep(2); ate(p, "desligado"); assert not (d / "vm").exists()
+p.sair(); p.ver_conta(True); assert p.conta["logado"] is False
+print("tudo certo")
