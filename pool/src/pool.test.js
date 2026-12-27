@@ -177,3 +177,33 @@ test("o mais rápido primeiro usa o tempo médio medido", async () => {
   pool.lat.set("A|m1", 5000); pool.lat.set("B|m1", 300);
   assert.equal((await pool.route({ messages: [] })).via.provider, "B");
 });
+test("pool-obliterado só usa APIs marcadas, e o pool-auto nunca usa essas", async () => {
+  const a = await fake("ok"), o = await fake("503"), o2 = await fake("ok");
+  const { pool, store } = mk([prov("O", o, { obliterado: true, models: ["mo"] }), prov("A", a), prov("O2", o2, { obliterado: true, models: ["mo2"] })]);
+  assert.equal((await pool.route({ model: "pool-auto", messages: [] })).via.provider, "A");
+  assert.equal((await pool.route({ messages: [] })).via.provider, "A");
+  assert.equal(o.calls + o2.calls, 0);
+  assert.equal((await pool.route({ model: "pool-obliterado", messages: [] })).via.provider, "O2");
+  assert.equal((await pool.route({ model: "O/mo", messages: [] })).via.provider, "O2", "modelo escolhido: fallback no mesmo grupo");
+  assert.equal(a.calls, 2);
+  store.providers[2].enabled = false; pool.resetCooldowns();
+  await assert.rejects(pool.route({ model: "pool-obliterado", messages: [] }), /Nenhum provedor respondeu/);
+  assert.equal(a.calls, 2, "obliterado falhou: não pode cair no normal");
+  const img = [{ role: "user", content: [{ type: "image_url", image_url: { url: "data:," } }] }];
+  assert.ok(pool.order("pool-obliterado", { messages: img }).every((x) => x.p.obliterado));
+  assert.ok(pool.order("pool-visao", { messages: img }).every((x) => !x.p.obliterado));
+  store.providers[0].enabled = false;
+  await assert.rejects(pool.route({ model: "pool-obliterado", messages: [] }), /Nenhuma API obliterada ligada/);
+});
+test("obliterada: cadastro guarda a marca, edição sem o campo mantém, e mover troca dentro do grupo", async () => {
+  const { store, pool } = mk([]), srv = createServer({ store, pool });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok)); fakes.push(srv);
+  const call = async (p, method, body) => (await fetch(`http://127.0.0.1:${srv.address().port}${p}`, { method, headers: { Authorization: `Bearer ${store.key}` }, body: body && JSON.stringify(body) })).json();
+  const novo = (name, obliterado) => call("/admin/providers", "POST", { name, baseURL: "http://x.test/v1", apiKey: "sk-1", models: ["m"], obliterado });
+  const a = await novo("A"), o = await novo("O", true), b = await novo("B");
+  assert.deepEqual([a.obliterado, o.obliterado, b.obliterado], [false, true, false]);
+  assert.equal((await call(`/admin/providers/${o.id}`, "PUT", { rpm: 5 })).obliterado, true);
+  await call(`/admin/providers/${b.id}/move`, "POST", { dir: -1 });
+  assert.deepEqual(store.providers.map((p) => p.name), ["B", "O", "A"]);
+  assert.ok((await call("/v1/models", "GET")).data.some((m) => m.id === "pool-obliterado"));
+});

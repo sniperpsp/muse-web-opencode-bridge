@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { Store } from "./store.js";
-import { Pool, ThinkFilter, STRATEGIES } from "./pool.js";
+import { Pool, ThinkFilter, STRATEGIES, AUTO } from "./pool.js";
 import { toOpenAI, fromOpenAI, StreamAnthropic, estimar, erroAnthropic } from "./anthropic.js";
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -32,7 +32,7 @@ function clean(b, old) {
   const tokensPorUsd = Number(b.tokensPorUsd ?? old?.tokensPorUsd ?? 10000);
   if (!(tokensPorUsd > 0 && tokensPorUsd <= 1e9)) throw e("Tokens por US$: número maior que 0.");
   const midia = (Array.isArray(b.midia) ? b.midia : old?.midia || []).filter((m) => m === "imagem" || m === "video");
-  return { name, baseURL, apiKey, models, vision, midia: [...new Set(midia)], rpm, timeoutMs, saldoAuto, tokensPorUsd, quota: old?.quota, enabled: b.enabled ?? old?.enabled ?? true };
+  return { name, baseURL, apiKey, models, vision, midia: [...new Set(midia)], obliterado: !!(b.obliterado ?? old?.obliterado ?? false), rpm, timeoutMs, saldoAuto, tokensPorUsd, quota: old?.quota, enabled: b.enabled ?? old?.enabled ?? true };
 }
 
 export function createServer({ store, pool }) {
@@ -62,7 +62,7 @@ export function createServer({ store, pool }) {
     if (!Number.isFinite(n) || n < 0) throw Object.assign(new Error("Saldo: número de tokens (0 ou mais)."), { status: 400 });
     p.quota = { tokens: Math.round(n), asOfTotal: store.usage[p.id]?.total || 0, at: Date.now() };
   };
-  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], midia: p.midia || [], rpm: p.rpm, timeoutMs: p.timeoutMs, saldoAuto: !!p.saldoAuto, tokensPorUsd: p.tokensPorUsd || 10000, saldoInformado: p.quota?.tokens ?? null, enabled: p.enabled, state: pool.state(p) });
+  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], midia: p.midia || [], obliterado: !!p.obliterado, rpm: p.rpm, timeoutMs: p.timeoutMs, saldoAuto: !!p.saldoAuto, tokensPorUsd: p.tokensPorUsd || 10000, saldoInformado: p.quota?.tokens ?? null, enabled: p.enabled, state: pool.state(p) });
 
   async function chat(req, res) {
     const b = await body(req, 50 * 1024 * 1024);
@@ -141,7 +141,8 @@ export function createServer({ store, pool }) {
     if (rec === "providers" && id && !act && m === "PUT") { const p = await find(), b = await body(req, 1e6); Object.assign(p, clean(b, p)); setSaldo(p, b); store.save(); pool.bal.delete(p.id); return json(res, 200, view(p)); }
     if (rec === "providers" && id && !act && m === "DELETE") { const p = await find(); list.splice(list.indexOf(p), 1); store.save(); return json(res, 200, { ok: true }); }
     if (rec === "providers" && act === "move" && m === "POST") {
-      const p = await find(), i = list.indexOf(p), j = i + (Number((await body(req, 1e4)).dir) < 0 ? -1 : 1);
+      const p = await find(), i = list.indexOf(p), d = Number((await body(req, 1e4)).dir) < 0 ? -1 : 1;
+      let j = i + d; while (list[j] && !!list[j].obliterado !== !!p.obliterado) j += d; // troca com o vizinho do mesmo grupo
       if (j >= 0 && j < list.length) { [list[i], list[j]] = [list[j], list[i]]; store.save(); }
       return json(res, 200, { ok: true });
     }
@@ -177,7 +178,7 @@ export function createServer({ store, pool }) {
       if (!url.pathname.startsWith("/v1/") && !url.pathname.startsWith("/admin/")) return json(res, 404, { error: { message: "Não encontrado." } });
       if (!auth(req, res)) return;
       if (url.pathname === "/v1/models" && req.method === "GET") {
-        const ids = ["pool-auto", "pool-visao", ...pool.pairs().map((x) => `${x.p.name}/${x.model}`)];
+        const ids = [...AUTO, ...pool.pairs().map((x) => `${x.p.name}/${x.model}`)];
         return json(res, 200, { object: "list", data: ids.map((id) => ({ id, object: "model", owned_by: "pool" })) });
       }
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") return await chat(req, res);

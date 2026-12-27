@@ -36,6 +36,7 @@ export function semImagem(body, ve) {
   return { ...body, messages: body.messages.map((m) => !Array.isArray(m.content) ? m
     : { ...m, content: m.content.map((c) => (c?.type === "image_url" ? { type: "text", text: "[imagem]" } : c)) }) };
 }
+export const AUTO = ["pool-auto", "pool-visao", "pool-obliterado"];
 export const STRATEGIES = ["ordem", "rodizio", "rapido"];
 const retryMs = (h) => { const n = Number(h); return Number.isFinite(n) && n > 0 ? Math.min(n * 1000, 600000) : 0; };
 
@@ -51,16 +52,20 @@ export class Pool {
     this.trip = new Map();     // id -> {until, reason, n}   disjuntor do provedor inteiro (ocupado ou falhas seguidas)
     this.sticky = new Map();   // sessão -> {id, model, t}   a conversa fica no provedor que respondeu
     this.lat = new Map();      // "id|modelo" -> tempo médio (ms) até a resposta/primeiro pedaço
-    this.rr = 0;               // vez do rodízio
+    this.rr = {};              // vez do rodízio, uma por grupo
   }
-  pairs() {
-    return this.store.providers.filter((p) => p.enabled)
+  // Dois grupos que nunca se misturam: normais (pool-auto/pool-visao) e obliteradas (pool-obliterado).
+  pairs(obliterado) {
+    return this.store.providers.filter((p) => p.enabled && (obliterado === undefined || !!p.obliterado === obliterado))
       .flatMap((p) => p.models.map((model) => ({ p, model })));
   }
   // Pedido com imagem, ou modelo "pool-visao": só vão modelos marcados como "lê imagem".
   // Se nenhum estiver marcado/ligado, usa todos (melhor tentar do que recusar).
   order(requested, body) {
-    let all = this.pairs();
+    // Modelo escolhido pelo nome: o fallback fica no grupo dele. Mesmo nome nos dois grupos: vale o normal (use provedor/modelo para o outro).
+    const pediu = (x) => requested === `${x.p.name}/${x.model}` || requested === x.model;
+    const obl = requested === "pool-obliterado" || (!this.pairs(false).some(pediu) && this.pairs(true).some(pediu));
+    let all = this.pairs(obl);
     // Só a última mensagem do usuário conta: print antigo no histórico (comum no Claude Code) não pode prender o pedido nos modelos de visão.
     const ultima = [...(body?.messages || [])].reverse().find((m) => m?.role === "user");
     const temImagem = Array.isArray(ultima?.content) && ultima.content.some((c) => c?.type === "image_url" || c?.type === "image");
@@ -69,8 +74,8 @@ export class Pool {
       const v = all.filter((x) => x.p.vision?.includes(x.model));
       if (v.length) all = requested === "pool-visao" ? v : [...v, ...all.filter((x) => !v.includes(x))];
     }
-    if (!requested || requested === "pool-auto" || requested === "pool-visao") return this.arrange(all);
-    const hit = all.filter((x) => requested === `${x.p.name}/${x.model}` || requested === x.model);
+    if (!requested || AUTO.includes(requested)) return this.arrange(all);
+    const hit = all.filter(pediu);
     if (!hit.length) return all;
     return this.store.settings.fallbackAoEscolher ? [...hit, ...all.filter((x) => !hit.includes(x))] : hit;
   }
@@ -80,7 +85,7 @@ export class Pool {
     if (st === "rapido") return [...all].sort((a, b) => (this.lat.get(`${a.p.id}|${a.model}`) ?? 0) - (this.lat.get(`${b.p.id}|${b.model}`) ?? 0));
     if (st !== "rodizio") return all;
     const ids = [...new Set(all.map((x) => x.p.id))]; if (ids.length < 2) return all;
-    const k = this.rr++ % ids.length, rot = [...ids.slice(k), ...ids.slice(0, k)];
+    const g = all[0].p.obliterado ? "obl" : "auto", k = (this.rr[g] = (this.rr[g] ?? -1) + 1) % ids.length, rot = [...ids.slice(k), ...ids.slice(0, k)];
     return rot.flatMap((id) => all.filter((x) => x.p.id === id));
   }
   // Devolve o motivo de estar indisponível, ou null se está livre.
@@ -192,8 +197,9 @@ export class Pool {
   // Tenta em ordem. Se tudo estiver "descansando", força até 3 tentativas ignorando o descanso (só não força chave recusada).
   async route(body, signal, who = {}) {
     const order = this.order(body.model, body), attempts = [], ctx = { ...who, req: body.model || "" };
+    if (!order.length && body.model === "pool-obliterado") throw Object.assign(new Error("Nenhuma API obliterada ligada. No painel, edite o provedor e marque “API obliterada”."), { attempts });
     // Afinidade: a mesma sessão volta para o provedor/modelo que respondeu por último (só fora do rodízio; no rodízio cada chamada alterna de conta).
-    const auto = !body.model || body.model === "pool-auto" || body.model === "pool-visao", stk = ctx.sid && this.sticky.get(ctx.sid);
+    const auto = !body.model || AUTO.includes(body.model), stk = ctx.sid && this.sticky.get(ctx.sid);
     if (auto && this.store.settings.estrategia !== "rodizio" && stk && this.now() - stk.t < STICKY_MS) {
       const i = order.findIndex((x) => x.p.id === stk.id && x.model === stk.model);
       if (i > 0) order.unshift(...order.splice(i, 1));
@@ -227,8 +233,10 @@ export class Pool {
   // Imagem/vídeo: provedores marcados com "gera imagem"/"gera vídeo", na ordem da lista; falhou, vai para o próximo.
   // http/https direto: o fetch do Node desiste se a resposta não começa em 300 s, e vídeo pode passar disso.
   async routeMedia(kind, body) {
-    const lista = this.store.providers.filter((p) => p.enabled && p.midia?.includes(kind)), attempts = [];
-    if (!lista.length) throw Object.assign(new Error(`Nenhum provedor marcado para gerar ${kind}.`), { attempts });
+    const obl = body.model === "pool-obliterado", attempts = [];
+    const lista = this.store.providers.filter((p) => p.enabled && !!p.obliterado === obl && p.midia?.includes(kind));
+    if (obl) { body = { ...body }; delete body.model; } // nome só do pool: o provedor usa o modelo padrão dele
+    if (!lista.length) throw Object.assign(new Error(`Nenhum provedor ${obl ? "obliterado " : ""}marcado para gerar ${kind}.`), { attempts });
     const rota = kind === "video" ? "/videos/generations" : "/images/generations";
     for (const p of lista) {
       const why = this.blocked.get(p.id)?.until > this.now() ? "chave recusada" : this.trip.get(p.id)?.until > this.now() ? "descansando" : null;

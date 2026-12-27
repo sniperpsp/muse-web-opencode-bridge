@@ -150,7 +150,7 @@ function inicio() {
         h("div", { class: "kv" }, h("span", { class: "mut" }, "Formato"), seletorFormato()),
         h("div", { class: "kv" }, h("span", { class: "mut" }, "URL"), h("span", { class: "row" }, h("code", {}, url), h("button", { class: "ic", onclick: (e) => copy(url, e.currentTarget) }, "Copiar"))),
         anth ? h("div", { class: "kv" }, h("span", { class: "mut" }, "Modelos"), h("span", { class: "row" }, h("code", {}, "claude-* → pool-auto")))
-          : h("div", { class: "kv" }, h("span", { class: "mut" }, "Modelos"), h("span", { class: "row" }, h("code", {}, "pool-auto"), h("code", {}, "pool-visao"))),
+          : h("div", { class: "kv" }, h("span", { class: "mut" }, "Modelos"), h("span", { class: "row" }, h("code", {}, "pool-auto"), h("code", {}, "pool-visao"), h("code", {}, "pool-obliterado"))),
         anth ? h("div", { class: "kv" }, h("span", { class: "mut" }, "Claude Code"), h("button", { class: "ic", onclick: (e) => copy(claudeCmd(key), e.currentTarget) }, "Copiar comando")) : null,
         h("div", { class: "kv" }, h("span", { class: "mut" }, "Chave"), h("button", { class: "ic", onclick: (e) => copy(key, e.currentTarget) }, ic("key"), "Copiar chave")),
         h("div", { class: "kv" }, h("span", { class: "mut" }, "Estratégia"), est),
@@ -195,9 +195,13 @@ function provedores() {
     }
     res.className = "msg " + (ok === n ? "ok" : "bad"); res.textContent = `${ok} de ${n} provedores responderam.`; b.disabled = false; setTimeout(load, 800);
   } }, ic("play"), "Testar todos");
-  const grid = h("div", { class: "grid" }, data.providers.length ? data.providers.map(tile) : h("p", { class: "mut" }, "Nenhum provedor ainda. Clique em “Adicionar”."));
+  const grupo = (titulo, dica, obl, vazio) => { const ps = data.providers.filter((p) => !!p.obliterado === obl);
+    return [h("h2", {}, ic(obl ? "flame" : "server"), titulo, h("span", { class: "pill" }, String(ps.length))), h("p", { class: "mut" }, dica),
+      h("div", { class: "grid", style: "margin-top:10px" }, ps.length ? ps.map(tile) : h("p", { class: "mut" }, vazio))]; };
   return h("div", {}, page("Provedores", "Provedores", "Ordem de prioridade: no modo “ordem da lista”, o pool tenta de cima para baixo.", testAll, h("button", { class: "pri", onclick: () => form() }, ic("plus"), "Adicionar")),
-    banner(), res, grid);
+    banner(), res,
+    grupo("pool-auto", "APIs normais. O pool-auto usa só estas.", false, "Nenhuma API normal. Clique em “Adicionar”."),
+    grupo("pool-obliterado", "Só as APIs marcadas como obliteradas. Se uma falhar, passa para outra daqui, nunca para as normais.", true, "Nenhuma API obliterada ainda. Ao cadastrar ou editar, marque “API obliterada”."));
 }
 
 function form(p) {
@@ -210,6 +214,7 @@ function form(p) {
   const vision = h("textarea", { rows: 2, placeholder: "os que leem imagem, um por linha (opcional)" }, (p?.vision || []).join("\n"));
   const list = h("div", { class: "models", hidden: true }), msg = h("div", { class: "msg" });
   const auto = h("input", { type: "checkbox", checked: !!p?.saldoAuto });
+  const obl = h("input", { type: "checkbox", checked: !!p?.obliterado });
   const geraImg = h("input", { type: "checkbox", checked: !!p?.midia?.includes("imagem") }), geraVid = h("input", { type: "checkbox", checked: !!p?.midia?.includes("video") });
   const fetchBtn = h("button", { onclick: async (e) => {
     const b = e.currentTarget; b.disabled = true; msg.className = "msg"; msg.textContent = "Buscando...";
@@ -225,7 +230,7 @@ function form(p) {
     b.disabled = false;
   } }, "Buscar modelos do provedor");
   async function save(keep) {
-    const body = { name: f.name.value, baseURL: f.baseURL.value, rpm: Number(f.rpm.value), timeoutMs: Number(f.timeoutMs.value), saldoAuto: auto.checked, tokensPorUsd: Number(f.tokensPorUsd.value), models: models.value.split("\n"), vision: vision.value.split("\n"), midia: [geraImg.checked && "imagem", geraVid.checked && "video"].filter(Boolean) };
+    const body = { name: f.name.value, baseURL: f.baseURL.value, rpm: Number(f.rpm.value), timeoutMs: Number(f.timeoutMs.value), saldoAuto: auto.checked, tokensPorUsd: Number(f.tokensPorUsd.value), models: models.value.split("\n"), vision: vision.value.split("\n"), midia: [geraImg.checked && "imagem", geraVid.checked && "video"].filter(Boolean), obliterado: obl.checked };
     if (f.apiKey.value) body.apiKey = f.apiKey.value;
     if (f.saldo.value !== "" || p?.saldoInformado != null) body.saldo = f.saldo.value === "" ? null : Number(f.saldo.value);
     const saved = await api(p?.id ? `/admin/providers/${p.id}` : "/admin/providers", p?.id ? "PUT" : "POST", body);
@@ -234,6 +239,7 @@ function form(p) {
   const modal = h("div", { class: "modal" }, h("div", { class: "box" },
     h("h1", {}, p ? "Editar provedor" : "Novo provedor"),
     h("label", {}, "Nome (aparece como nome/modelo)"), f.name, h("label", {}, "URL base (a que termina em /v1)"), f.baseURL, h("label", {}, "Chave da API"), f.apiKey,
+    h("label", { class: "check" }, obl, "API obliterada (entra só no pool-obliterado e sai do pool-auto)"),
     h("label", {}, "Modelos"), models, h("div", { style: "margin-top:8px" }, fetchBtn), list, h("label", {}, "Modelos que leem imagem (entram no pool-visao e nos pedidos com imagem)"), vision,
     h("label", {}, "Gera mídia (entra em /v1/images/generations e /v1/videos/generations, na ordem da lista)"),
     h("div", { class: "row" }, h("label", { class: "check" }, geraImg, "Gera imagem"), h("label", { class: "check" }, geraVid, "Gera vídeo")),
@@ -279,8 +285,8 @@ function usageRow(p) {
 
 // ---- usar em outras plataformas ----
 function conectar() {
-  const base = `${location.origin}/v1`, ids = ["pool-auto", "pool-visao"], vis = new Set(["pool-visao"]), names = { "pool-auto": "POOL Auto (fallback entre as APIs)", "pool-visao": "POOL Visão (só modelos que leem imagem)" };
-  for (const p of data.providers.filter((x) => x.enabled)) for (const m of p.models) { if (!ids.includes(m)) ids.push(m); names[m] = `${p.name} · ${m}`; if (p.vision.includes(m)) vis.add(m); }
+  const base = `${location.origin}/v1`, ids = ["pool-auto", "pool-visao", "pool-obliterado"], vis = new Set(["pool-visao"]), names = { "pool-auto": "POOL Auto (fallback entre as APIs)", "pool-visao": "POOL Visão (só modelos que leem imagem)", "pool-obliterado": "POOL Obliterado (só APIs obliteradas)" };
+  for (const p of data.providers.filter((x) => x.enabled)) for (const m of p.models) { if (!ids.includes(m)) ids.push(m); names[m] = `${p.name} · ${m}`; if (p.vision.includes(m)) { vis.add(m); if (p.obliterado) vis.add("pool-obliterado"); } }
   const opencode = (k) => JSON.stringify({ $schema: "https://opencode.ai/config.json", provider: { pool: { npm: "@ai-sdk/openai-compatible", name: "POOL · várias APIs com fallback",
     options: { baseURL: base, apiKey: k, timeout: 600000, headerTimeout: 600000 },
     models: Object.fromEntries(ids.map((i) => [i, { name: names[i], tool_call: true, attachment: vis.has(i), modalities: { input: vis.has(i) ? ["text", "image"] : ["text"], output: ["text"] }, limit: { context: 198000, output: 32000 } }])) } } }, null, 2);
