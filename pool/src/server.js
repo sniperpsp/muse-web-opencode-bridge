@@ -31,7 +31,8 @@ function clean(b, old) {
   const saldoAuto = !!(b.saldoAuto ?? old?.saldoAuto ?? false);
   const tokensPorUsd = Number(b.tokensPorUsd ?? old?.tokensPorUsd ?? 10000);
   if (!(tokensPorUsd > 0 && tokensPorUsd <= 1e9)) throw e("Tokens por US$: número maior que 0.");
-  return { name, baseURL, apiKey, models, vision, rpm, timeoutMs, saldoAuto, tokensPorUsd, quota: old?.quota, enabled: b.enabled ?? old?.enabled ?? true };
+  const midia = (Array.isArray(b.midia) ? b.midia : old?.midia || []).filter((m) => m === "imagem" || m === "video");
+  return { name, baseURL, apiKey, models, vision, midia: [...new Set(midia)], rpm, timeoutMs, saldoAuto, tokensPorUsd, quota: old?.quota, enabled: b.enabled ?? old?.enabled ?? true };
 }
 
 export function createServer({ store, pool }) {
@@ -61,7 +62,7 @@ export function createServer({ store, pool }) {
     if (!Number.isFinite(n) || n < 0) throw Object.assign(new Error("Saldo: número de tokens (0 ou mais)."), { status: 400 });
     p.quota = { tokens: Math.round(n), asOfTotal: store.usage[p.id]?.total || 0, at: Date.now() };
   };
-  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], rpm: p.rpm, timeoutMs: p.timeoutMs, saldoAuto: !!p.saldoAuto, tokensPorUsd: p.tokensPorUsd || 10000, saldoInformado: p.quota?.tokens ?? null, enabled: p.enabled, state: pool.state(p) });
+  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], midia: p.midia || [], rpm: p.rpm, timeoutMs: p.timeoutMs, saldoAuto: !!p.saldoAuto, tokensPorUsd: p.tokensPorUsd || 10000, saldoInformado: p.quota?.tokens ?? null, enabled: p.enabled, state: pool.state(p) });
 
   async function chat(req, res) {
     const b = await body(req, 50 * 1024 * 1024);
@@ -181,6 +182,12 @@ export function createServer({ store, pool }) {
       }
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") return await chat(req, res);
       if (url.pathname === "/v1/messages" && req.method === "POST") return await messages(req, res);
+      if ((url.pathname === "/v1/images/generations" || url.pathname === "/v1/videos/generations") && req.method === "POST") {
+        const b = await body(req, 60 * 1024 * 1024), kind = url.pathname.includes("video") ? "video" : "imagem";
+        if (typeof b.prompt !== "string" || !b.prompt.trim()) return json(res, 400, { error: { message: "Falta 'prompt'." } });
+        try { const r = await pool.routeMedia(kind, b); return json(res, 200, r.json, { "X-Pool-Provider": r.via }); }
+        catch (e) { return json(res, 502, { error: { message: e.message, type: "pool_error", attempts: e.attempts || [] } }); }
+      }
       if (url.pathname === "/v1/messages/count_tokens" && req.method === "POST") return json(res, 200, { input_tokens: estimar(await body(req, 50 * 1024 * 1024)) });
       if (url.pathname.startsWith("/admin/")) return await admin(req, res, url);
       json(res, 404, { error: { message: "Rota não encontrada." } });

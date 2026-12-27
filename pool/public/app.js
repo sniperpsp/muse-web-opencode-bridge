@@ -155,7 +155,7 @@ function inicio() {
         h("div", { class: "kv" }, h("span", { class: "mut" }, "Chave"), h("button", { class: "ic", onclick: (e) => copy(key, e.currentTarget) }, ic("key"), "Copiar chave")),
         h("div", { class: "kv" }, h("span", { class: "mut" }, "Estratégia"), est),
         h("label", { class: "check" }, fb, "Modelo escolhido falhou? Usar os outros"),
-        h("p", { class: "faint", style: "font-size:12px;margin-top:10px" }, "Provedor ocupado ou com 3 falhas seguidas descansa inteiro por alguns segundos. A mesma conversa continua no provedor que respondeu por último enquanto ele estiver bem."))));
+        h("p", { class: "faint", style: "font-size:12px;margin-top:10px" }, "Provedor ocupado ou com 3 falhas seguidas descansa inteiro por alguns segundos. Em “Rodízio”, cada chamada divide a demanda entre os provedores; em “Ordem/Mais rápido”, a conversa mantém afinidade."))));
 }
 
 const openCards = new Set();
@@ -210,6 +210,7 @@ function form(p) {
   const vision = h("textarea", { rows: 2, placeholder: "os que leem imagem, um por linha (opcional)" }, (p?.vision || []).join("\n"));
   const list = h("div", { class: "models", hidden: true }), msg = h("div", { class: "msg" });
   const auto = h("input", { type: "checkbox", checked: !!p?.saldoAuto });
+  const geraImg = h("input", { type: "checkbox", checked: !!p?.midia?.includes("imagem") }), geraVid = h("input", { type: "checkbox", checked: !!p?.midia?.includes("video") });
   const fetchBtn = h("button", { onclick: async (e) => {
     const b = e.currentTarget; b.disabled = true; msg.className = "msg"; msg.textContent = "Buscando...";
     try {
@@ -224,7 +225,7 @@ function form(p) {
     b.disabled = false;
   } }, "Buscar modelos do provedor");
   async function save(keep) {
-    const body = { name: f.name.value, baseURL: f.baseURL.value, rpm: Number(f.rpm.value), timeoutMs: Number(f.timeoutMs.value), saldoAuto: auto.checked, tokensPorUsd: Number(f.tokensPorUsd.value), models: models.value.split("\n"), vision: vision.value.split("\n") };
+    const body = { name: f.name.value, baseURL: f.baseURL.value, rpm: Number(f.rpm.value), timeoutMs: Number(f.timeoutMs.value), saldoAuto: auto.checked, tokensPorUsd: Number(f.tokensPorUsd.value), models: models.value.split("\n"), vision: vision.value.split("\n"), midia: [geraImg.checked && "imagem", geraVid.checked && "video"].filter(Boolean) };
     if (f.apiKey.value) body.apiKey = f.apiKey.value;
     if (f.saldo.value !== "" || p?.saldoInformado != null) body.saldo = f.saldo.value === "" ? null : Number(f.saldo.value);
     const saved = await api(p?.id ? `/admin/providers/${p.id}` : "/admin/providers", p?.id ? "PUT" : "POST", body);
@@ -234,6 +235,8 @@ function form(p) {
     h("h1", {}, p ? "Editar provedor" : "Novo provedor"),
     h("label", {}, "Nome (aparece como nome/modelo)"), f.name, h("label", {}, "URL base (a que termina em /v1)"), f.baseURL, h("label", {}, "Chave da API"), f.apiKey,
     h("label", {}, "Modelos"), models, h("div", { style: "margin-top:8px" }, fetchBtn), list, h("label", {}, "Modelos que leem imagem (entram no pool-visao e nos pedidos com imagem)"), vision,
+    h("label", {}, "Gera mídia (entra em /v1/images/generations e /v1/videos/generations, na ordem da lista)"),
+    h("div", { class: "row" }, h("label", { class: "check" }, geraImg, "Gera imagem"), h("label", { class: "check" }, geraVid, "Gera vídeo")),
     h("label", {}, "Saldo atual em tokens (o pool desconta o que passar por ele)"), f.saldo,
     h("label", { class: "check" }, auto, "Consultar o saldo no próprio provedor (serviços estilo New-API, como o bansos.gratis)"),
     h("label", {}, "Tokens por US$ (usado na conversão do saldo do provedor)"), f.tokensPorUsd,

@@ -159,16 +159,16 @@ test("3 falhas seguidas em modelos diferentes desligam o provedor por um tempo",
   await pool.route({ messages: [] });
   assert.equal(a.calls, 3); assert.match(pool.state(pool.store.providers[0]).tripped.reason, /3 falhas/);
 });
-test("afinidade: a mesma sessão volta para o provedor que respondeu, mesmo no rodízio", async () => {
+test("afinidade: no modo ordem, a mesma sessão volta para o provedor que respondeu", async () => {
   const a = await fake("ok"), b = await fake("ok");
-  const { pool, store } = mk([prov("A", a), prov("B", b)]); store.settings.estrategia = "rodizio";
+  const { pool, store } = mk([prov("A", a), prov("B", b)]); store.settings.estrategia = "ordem";
   const first = (await pool.route({ model: "pool-auto", messages: [] }, undefined, { sid: "s1" })).via.provider;
   for (let i = 0; i < 3; i++) assert.equal((await pool.route({ model: "pool-auto", messages: [] }, undefined, { sid: "s1" })).via.provider, first);
 });
-test("rodízio alterna entre provedores quando não há sessão", async () => {
+test("rodízio alterna entre provedores mesmo com sessão fixa", async () => {
   const a = await fake("ok"), b = await fake("ok");
   const { pool, store } = mk([prov("A", a), prov("B", b)]); store.settings.estrategia = "rodizio";
-  const got = []; for (let i = 0; i < 4; i++) got.push((await pool.route({ messages: [] })).via.provider);
+  const got = []; for (let i = 0; i < 4; i++) got.push((await pool.route({ model: "pool-auto", messages: [] }, undefined, { sid: "s1" })).via.provider);
   assert.deepEqual(got, ["A", "B", "A", "B"]);
 });
 test("o mais rápido primeiro usa o tempo médio medido", async () => {

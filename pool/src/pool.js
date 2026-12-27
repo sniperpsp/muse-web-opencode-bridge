@@ -1,3 +1,5 @@
+import http from "node:http";
+import https from "node:https";
 // Núcleo: escolhe o próximo provedor/modelo, chama e, se falhar, passa para o seguinte.
 // Falhas viram "descanso" (cooldown) para não bater de novo num provedor que acabou de cair.
 const dec = new TextDecoder();
@@ -190,9 +192,9 @@ export class Pool {
   // Tenta em ordem. Se tudo estiver "descansando", força até 3 tentativas ignorando o descanso (só não força chave recusada).
   async route(body, signal, who = {}) {
     const order = this.order(body.model, body), attempts = [], ctx = { ...who, req: body.model || "" };
-    // Afinidade: a mesma sessão volta para o provedor/modelo que respondeu por último (só no pool-auto/pool-visao).
+    // Afinidade: a mesma sessão volta para o provedor/modelo que respondeu por último (só fora do rodízio; no rodízio cada chamada alterna de conta).
     const auto = !body.model || body.model === "pool-auto" || body.model === "pool-visao", stk = ctx.sid && this.sticky.get(ctx.sid);
-    if (auto && stk && this.now() - stk.t < STICKY_MS) {
+    if (auto && this.store.settings.estrategia !== "rodizio" && stk && this.now() - stk.t < STICKY_MS) {
       const i = order.findIndex((x) => x.p.id === stk.id && x.model === stk.model);
       if (i > 0) order.unshift(...order.splice(i, 1));
     }
@@ -221,6 +223,36 @@ export class Pool {
       if (tried || signal?.aborted) break;
     }
     const e = new Error("Nenhum provedor respondeu."); e.attempts = attempts; throw e;
+  }
+  // Imagem/vídeo: provedores marcados com "gera imagem"/"gera vídeo", na ordem da lista; falhou, vai para o próximo.
+  // http/https direto: o fetch do Node desiste se a resposta não começa em 300 s, e vídeo pode passar disso.
+  async routeMedia(kind, body) {
+    const lista = this.store.providers.filter((p) => p.enabled && p.midia?.includes(kind)), attempts = [];
+    if (!lista.length) throw Object.assign(new Error(`Nenhum provedor marcado para gerar ${kind}.`), { attempts });
+    const rota = kind === "video" ? "/videos/generations" : "/images/generations";
+    for (const p of lista) {
+      const why = this.blocked.get(p.id)?.until > this.now() ? "chave recusada" : this.trip.get(p.id)?.until > this.now() ? "descansando" : null;
+      if (why) { attempts.push({ provider: p.name, skip: why }); continue; }
+      const t0 = this.now(), r = await this.postLongo(`${p.baseURL.replace(/\/+$/, "")}${rota}`, p.apiKey, body, kind === "video" ? Math.max(p.timeoutMs || 0, 600000) : Math.max(p.timeoutMs || 0, 300000));
+      const ms = this.now() - t0, ok = r.status === 200 && Array.isArray(r.json?.data) && r.json.data.length;
+      if (ok) { this.markOk(p, kind, ms, { req: kind }); return { json: r.json, via: p.name }; }
+      const err = { status: r.status, msg: r.json?.error?.message || r.text?.slice(0, 160) || "sem mídia na resposta" };
+      this.markFail(p, kind, err, ms, { req: kind });
+      attempts.push({ provider: p.name, status: r.status, msg: err.msg.slice(0, 120) });
+    }
+    throw Object.assign(new Error(`Nenhum provedor gerou ${kind}.`), { attempts });
+  }
+  postLongo(url, key, body, timeoutMs) {
+    return new Promise((resolve) => {
+      const u = new URL(url), data = JSON.stringify(body), mod = u.protocol === "https:" ? https : http;
+      const rq = mod.request(u, { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "Content-Length": Buffer.byteLength(data) } }, (res) => {
+        const parts = []; res.on("data", (d) => parts.push(d));
+        res.on("end", () => { const text = Buffer.concat(parts).toString(); let json = null; try { json = JSON.parse(text); } catch {} resolve({ status: res.statusCode, json, text }); });
+      });
+      rq.setTimeout(timeoutMs, () => rq.destroy(new Error("tempo esgotado")));
+      rq.on("error", (e) => resolve({ status: 0, json: null, text: e.message }));
+      rq.end(data);
+    });
   }
   async test(p, model) {
     const t0 = this.now();
