@@ -34,7 +34,7 @@ class Pool(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def _r(self):
         n = int(self.headers.get("Content-Length") or 0); b = json.loads(self.rfile.read(n) or b"{}")
-        if self.command == "PUT": prov.update(b)
+        if self.command == "PUT" or self.path == "/admin/providers" and self.command == "POST": prov.update(b)
         s = json.dumps({"providers": [prov], "log": log}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(s))); self.end_headers(); self.wfile.write(s)
     do_GET = do_PUT = do_POST = _r
@@ -76,5 +76,9 @@ assert m.Painel().e["fase"] == "falha_desligar"
 (d / "quebra").unlink(); p.ligar(); ate(p, "ligado"); (d / "vm").unlink(); p.e["uso"] = time.time() + 5; p.batida = 0; p.ronda(); assert p.e["fase"] == "desligado" and "encerrou" in p.e["erro"]
 # cancelar enquanto a máquina ainda está nascendo
 (d / "lento").touch(); p.ligar(); time.sleep(0.2); p.desligar(esperar=True); time.sleep(2); ate(p, "desligado"); assert not (d / "vm").exists()
+# cadastro apagado no pool: desligar não quebra e ligar recria completo
+prov.clear(); prov.update(id="2", name="outro"); p.ligar(); ate(p, "ligado")
+assert prov["name"] == "Colab Abliterado" and prov["apiKey"] and prov["obliterado"] and prov["models"] == [m.MODELO] and prov["baseURL"].endswith("/v1")
+p.desligar(esperar=True); assert p.e["fase"] == "desligado"
 p.sair(); p.ver_conta(True); assert p.conta["logado"] is False
 print("tudo certo")

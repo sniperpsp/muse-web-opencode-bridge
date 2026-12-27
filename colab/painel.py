@@ -57,9 +57,11 @@ def pool(metodo, rota, corpo=None):
 
 def pool_provedor(**mudanca):
     p = next((x for x in pool("GET", "/admin/providers")["providers"] if x["name"] == PROVEDOR), None)
-    if not p:
-        raise Erro(f'Não achei o provedor "{PROVEDOR}" no pool.')
-    pool("PUT", "/admin/providers/" + p["id"], mudanca)
+    if p:
+        pool("PUT", "/admin/providers/" + p["id"], mudanca)
+    elif mudanca.get("baseURL"):
+        # Cadastro apagado: recria inteiro. O Ollama não confere a chave, mas o pool exige uma.
+        pool("POST", "/admin/providers", {"name": PROVEDOR, "apiKey": "ollama", "obliterado": True, **mudanca})
 
 
 class Painel:
@@ -190,7 +192,7 @@ class Painel:
                 raise Erro("A máquina não terminou de preparar: " + (fim[-1][:250] if fim else "sem saída"))
             self.muda(passo="Testando o túnel")
             self.espera_tunel(url)
-            pool_provedor(baseURL=url + "/v1", enabled=True, timeoutMs=300000)
+            pool_provedor(baseURL=url + "/v1", models=[MODELO], enabled=True, timeoutMs=300000)
             pool("POST", "/admin/reset", {})
             with self.trava:
                 if self.e["fase"] == "ligando":
