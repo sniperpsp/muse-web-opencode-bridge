@@ -136,3 +136,4 @@ tr:last-child td { border-bottom:0; } tbody tr:hover td { background:#ffffff05; 
 .etapas .feita { color:var(--mut); } .etapas .feita .bola { color:var(--ok); border-color:#4ade8045; }
 .etapas .atual { color:var(--tx); } .etapas .atual b { font-weight:600; } .etapas .atual .bola { background:var(--acc); color:#1b120c; border-color:transparent; animation:pulsa 1.4s ease-in-out infinite; }
 @keyframes pulsa { 50% { opacity:.45; } } @media (prefers-reduced-motion:reduce) { .etapas .bola { animation:none !important; } }
+.cols > .card { min-width:0; } .cols label select { width:100%; } .cols .kv button { white-space:nowrap; } .cols .kv span { min-width:0; overflow-wrap:anywhere; }
