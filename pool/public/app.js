@@ -183,7 +183,7 @@ function tile(p, i) {
       h("div", { class: "row" }, btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }, "ic", null, "Subir na ordem"), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }, "ic", null, "Descer na ordem"))),
     h("div", { class: "tmet" }, h("span", {}, h("i", {}, "Restante"), h("b", { class: rem == null ? "mut" : "ok" }, rem == null ? "—" : num(rem))), h("span", {}, h("i", {}, "Consumido"), h("b", {}, num(u.total))), h("span", {}, h("i", {}, "Tempo médio"), h("b", {}, secs(p.state.avgMs)))),
     h("div", { class: "chips" }, p.models.slice(0, 3).map((m) => h("span", { class: "chip" }, m)), p.models.length > 3 ? h("span", { class: "chip more" }, `+${p.models.length - 3}`) : null),
-    h("div", { class: "tact" }, test, btn("Editar", async () => form(p)), toggle),
+    h("div", { class: "tact" }, btn(p.enabled ? "Desligar" : "Ligar", async () => { await api(`/admin/providers/${p.id}`, "PUT", { enabled: !p.enabled }); await load(); }, p.enabled ? "" : "pri"), test, btn("Editar", async () => form(p)), toggle),
     body, out);
 }
 
