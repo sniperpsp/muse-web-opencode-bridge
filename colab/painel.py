@@ -23,7 +23,16 @@ POOL = os.environ.get("POOL_URL", "http://127.0.0.1:4380")
 POOL_KEY = Path(os.environ.get("POOL_KEY_FILE", str(AQUI.parent / "pool/data/key")))
 ESTADO = Path(os.environ.get("ESTADO", str(Path.home() / ".config/colab-painel/estado.json")))
 PROVEDOR = os.environ.get("PROVEDOR", "Colab Abliterado")
-MODELO = os.environ.get("IA_MODELO", "hf.co/mradermacher/DeepSeek-R1-Distill-Qwen-14B-abliterated-v2-GGUF:Q4_K_M")
+PLACAS = {"T4": "T4 · 16 GB, a mais barata (~1,34 crédito/h)", "L4": "L4 · 24 GB, gasta mais", "A100": "A100 · 40 GB, a que mais gasta"}
+# modelo: (nome na tela, {placa: tamanho máximo da conversa em tokens}). Placa ausente = o modelo não cabe nela.
+# Ao incluir outro: arquivo único (o Ollama não junta GGUF dividido) e, para o jcode, com suporte a ferramentas.
+MODELOS = {
+    "hf.co/mradermacher/DeepSeek-R1-Distill-Qwen-14B-abliterated-v2-GGUF:Q4_K_M": ("DeepSeek R1 14B · só conversa, sem ferramentas", {"T4": 32768, "L4": 65536, "A100": 65536}),
+    "huihui_ai/qwen3.5-abliterated:9b": ("Qwen 3.5 9B · leve, usa ferramentas (jcode)", {"T4": 32768, "L4": 65536, "A100": 65536}),
+    "huihui_ai/qwen3-abliterated:14b-v2": ("Qwen 3 14B · usa ferramentas (jcode)", {"T4": 32768, "L4": 40960, "A100": 40960}),
+    "huihui_ai/qwen3.8-abliterated:27b": ("Qwen 3.8 27B · o mais forte, usa ferramentas (jcode)", {"L4": 65536, "A100": 65536}),
+}
+MODELO = next(iter(MODELOS))  # padrão
 SESSAO = "ia-pool"
 CICLO = float(os.environ.get("CICLO", "60"))  # segundos entre as checagens do vigia
 MINUTO = float(os.environ.get("MINUTO", "60"))  # só o teste encurta
@@ -70,11 +79,13 @@ class Painel:
     def __init__(self):
         self.trava = threading.RLock()
         # fase: desligado | ligando | ligado | desligando | falha_desligar
-        self.e = {"fase": "desligado", "desde": 0, "uso": 0, "url": "", "passo": "", "erro": "", "ocioso": 30}
+        self.e = {"fase": "desligado", "desde": 0, "uso": 0, "url": "", "passo": "", "erro": "", "aviso": "", "ocioso": 30, "placa": "T4", "modelo": MODELO}
         try:
             self.e.update(json.loads(ESTADO.read_text()))
         except (OSError, ValueError):
             pass
+        if self.e["placa"] not in MODELOS.get(self.e["modelo"], ("", {}))[1]:
+            self.e.update(placa="T4", modelo=MODELO)
         # O painel caiu no meio de uma operação: pode haver máquina ligada gastando. O vigia desliga.
         if self.e["fase"] in ("ligando", "desligando"):
             self.e.update(fase="falha_desligar", erro="O painel reiniciou no meio da operação; desligando por segurança.")
@@ -161,29 +172,43 @@ class Painel:
         self.conta = {"em": time.time(), "logado": False}
 
     # ---------- máquina ----------
+    def escolher(self, placa, modelo):
+        if not isinstance(modelo, str) or modelo not in MODELOS or not isinstance(placa, str) or placa not in PLACAS:
+            raise Erro("Escolha uma placa e um modelo da lista.")
+        if placa not in MODELOS[modelo][1]:
+            raise Erro(f"Esse modelo não cabe na {placa}. Escolha uma placa maior.")
+        with self.trava:
+            if self.e["fase"] != "desligado":
+                raise Erro("Desligue a máquina para trocar a placa ou o modelo.")
+            self.muda(placa=placa, modelo=modelo)
+
     def ligar(self):
         with self.trava:
             if self.e["fase"] != "desligado":
                 raise Erro("A máquina já está ligada ou mudando de estado.")
-            self.muda(fase="ligando", desde=time.time(), uso=0, url="", erro="", passo="Pedindo uma GPU T4 ao Colab")
-        threading.Thread(target=self._ligar, daemon=True).start()
+            self.muda(fase="ligando", desde=time.time(), uso=0, url="", erro="", aviso="", passo=f"Pedindo uma GPU {self.e['placa']} ao Colab")
+            escolha = (self.e["placa"], self.e["modelo"])
+        threading.Thread(target=self._ligar, args=escolha, daemon=True).start()
 
-    def _ligar(self):
+    def _ligar(self, placa, modelo):
+        ctx = MODELOS[modelo][1][placa]
         try:
-            colab("new", "-s", SESSAO, "--gpu", "T4", espera=300)
+            colab("new", "-s", SESSAO, "--gpu", placa, espera=300)
             with self.trava:
                 if self.e["fase"] != "ligando":
                     # Cancelaram enquanto o Colab criava a máquina: ela nasceu depois do desligar. O vigia repete se falhar.
                     self.muda(fase="falha_desligar", erro="Cancelado enquanto a máquina era criada.")
                     self.desligar("Cancelado.")
                     return
-                self.proc = subprocess.Popen([COLAB, "exec", "-s", SESSAO, "--timeout", "900", "--env", "IA_MODELO=" + MODELO, "-f", str(AQUI / "maquina.py")],
+                self.proc = subprocess.Popen([COLAB, "exec", "-s", SESSAO, "--timeout", "900", "--env", "IA_MODELO=" + modelo, "--env", f"IA_CTX={ctx}", "-f", str(AQUI / "maquina.py")],
                                              env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             url, fim = "", []
             for linha in self.proc.stdout:
                 linha = linha.strip()
                 fim = (fim + [linha])[-8:] if linha else fim
-                if linha.startswith("PASSO "):
+                if linha.startswith("AVISO "):
+                    self.muda(aviso=(self.e["aviso"] + " " + linha[6:200]).strip())
+                elif linha.startswith("PASSO "):
                     self.muda(passo=linha[6:200])
                 elif linha.startswith("TUNEL "):
                     url = linha[6:].strip()
@@ -194,7 +219,7 @@ class Painel:
                 raise Erro("A máquina não terminou de preparar: " + (fim[-1][:250] if fim else "sem saída"))
             self.muda(passo="Testando o túnel")
             self.espera_tunel(url)
-            pool_provedor(baseURL=url + "/v1", models=[MODELO], enabled=True, timeoutMs=300000)
+            pool_provedor(baseURL=url + "/v1", models=[modelo], contexto=ctx, enabled=True, timeoutMs=300000)
             pool("POST", "/admin/reset", {})
             with self.trava:
                 if self.e["fase"] == "ligando":
@@ -240,7 +265,7 @@ class Painel:
                 colab("stop", "-s", SESSAO, espera=120)
                 if SESSAO in colab("sessions"):
                     raise Erro("o Colab ainda lista a máquina como ligada")
-            self.muda(fase="desligado", desde=0, url="", passo="", erro=motivo)
+            self.muda(fase="desligado", desde=0, url="", passo="", aviso="", erro=motivo)
         except Exception as x:
             self.muda(fase="falha_desligar", passo="", erro=f"A máquina pode continuar ligada: {x}. Vou tentar de novo.")
         self.conta["em"] = 0
@@ -278,7 +303,8 @@ class Painel:
             self.ver_conta()
         e = dict(self.e)
         e["resta"] = max(0, round(e["ocioso"] - (time.time() - e["uso"]) / MINUTO)) if e["fase"] == "ligado" else None
-        return {"maquina": e, "conta": {k: v for k, v in self.conta.items() if k != "em"}, "login_url": self.login_url, "agora": time.time()}
+        return {"maquina": e, "conta": {k: v for k, v in self.conta.items() if k != "em"}, "login_url": self.login_url, "agora": time.time(),
+                "placas": PLACAS, "modelos": [{"id": k, "nome": n, "contexto": c} for k, (n, c) in MODELOS.items()]}
 
 
 class Servidor(ThreadingHTTPServer):
@@ -331,6 +357,8 @@ def criar(p):
                     p.ligar()
                 elif self.path == "/api/desligar":
                     p.desligar()
+                elif self.path == "/api/escolher":
+                    p.escolher(b.get("placa"), b.get("modelo"))
                 elif self.path == "/api/ocioso":
                     m = b.get("minutos")
                     if not isinstance(m, int) or not 5 <= m <= 240:

@@ -15,6 +15,7 @@ if not tem("tok"):
     if input() != "4/codigo-certo": sys.exit(1)
     (d / "tok").touch()
 if a[0] == "usage": print("Current balance: 199.50 compute units\\nUsage rate: 1.20/hr\\nActive assignments: 1")
+if a[0] in ("new", "exec"): (d / a[0]).write_text(" ".join(a))
 if a[0] == "new":
     import time; time.sleep(1.0 if tem("lento") else 0); (d / "vm").touch()
 if a[0] == "sessions": print("[ia-pool] x | Hardware: T4" if tem("vm") else "[colab] No active sessions found on server.")
@@ -23,7 +24,7 @@ if a[0] == "stop":
     (d / "vm").unlink()
 if a[0] == "exec":
     if tem("quebra"): print("RuntimeError: sem disco"); sys.exit(1)
-    print("PASSO Baixando", flush=True); print("TUNEL https://abc-def.trycloudflare.com", flush=True)
+    print("PASSO Baixando", flush=True); print("AVISO Lento.", flush=True); print("TUNEL https://abc-def.trycloudflare.com", flush=True)
 """)
 falso.chmod(falso.stat().st_mode | stat.S_IEXEC)
 prov = {"id": "1", "name": "Colab Abliterado", "enabled": False}
@@ -63,6 +64,19 @@ p.entrar(); p.codigo("4/codigo-certo"); assert p.conta["saldo"] == 199.5
 p.ligar(); ate(p, "ligado"); assert prov["enabled"] and prov["baseURL"] == "https://abc-def.trycloudflare.com/v1"
 try: p.sair(); raise AssertionError("saiu com máquina ligada")
 except m.Erro: pass
+assert p.e["aviso"] == "Lento." and "--gpu T4" in (d / "new").read_text() and prov["contexto"] == 32768
+# placa e modelo: só da lista, só se couber, só desligada; a escolha chega à máquina e ao pool
+G = "huihui_ai/qwen3.8-abliterated:27b"
+def recusa(*a):
+    try: p.escolher(*a)
+    except m.Erro: return
+    raise AssertionError(f"aceitou {a}")
+recusa("L4", G); p.desligar(esperar=True)
+for a in (("T4", G), ("L4", "x"), ("K80", G), (None, []), ({}, G)): recusa(*a)
+p.escolher("L4", G); assert m.Painel().e["modelo"] == G
+p.ligar(); ate(p, "ligado"); assert "--gpu L4" in (d / "new").read_text() and f"IA_MODELO={G} --env IA_CTX=65536" in (d / "exec").read_text()
+assert prov["models"] == [G] and prov["contexto"] == 65536
+p.desligar(esperar=True); p.escolher("T4", m.MODELO); p.ligar(); ate(p, "ligado")
 # uso recente segura; sem uso desliga
 p.e["uso"] = 0; log.append({"t": time.time() * 1000 + 300, "provider": "Colab Abliterado", "ok": True}); p.ronda(); assert p.e["fase"] == "ligado"
 log.clear(); p.e["uso"] = 0; p.ronda(); assert p.e["fase"] == "desligado" and not (d / "vm").exists() and prov["enabled"] is False

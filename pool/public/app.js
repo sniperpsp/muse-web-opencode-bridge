@@ -316,13 +316,27 @@ function paginaColab() {
   const cod = h("input", { id: "codigo", placeholder: "Código que o Google mostrar", autocomplete: "off" });
   const oc = h("select", {}, [...new Set([10, 15, 30, 60, 120, m.ocioso])].sort((a, b) => a - b).map((v) => h("option", { value: v, selected: v === m.ocioso }, `${v} minutos`)));
   oc.addEventListener("change", () => { oc.blur(); mandaColab("ocioso", { minutos: Number(oc.value) }); });
+  const mod = colab.modelos.find((x) => x.id === m.modelo), mil = (n) => `${Math.round(n / 1024)} mil`;
+  const escolhe = (rotulo, itens, atual, envia) => {
+    const s = h("select", { style: "max-width:100%" }, itens.map(([v, t]) => h("option", { value: v, selected: v === atual }, t)));
+    s.disabled = !off;
+    s.addEventListener("change", () => { s.blur(); mandaColab("escolher", envia(s.value)); });
+    return h("label", { style: "display:block;margin-bottom:12px" }, h("span", { class: "mut", style: "display:block;margin-bottom:4px" }, rotulo), s);
+  };
+  // Placa que não serve ao modelo nem aparece; trocar o modelo volta para a mais barata em que ele cabe (a primeira da lista).
+  const selModelo = escolhe("Modelo da IA", colab.modelos.map((x) => [x.id, x.nome + (x.contexto.T4 ? "" : " (pede L4 ou A100)")]), m.modelo,
+    (v) => ({ modelo: v, placa: Object.keys(colab.modelos.find((x) => x.id === v).contexto)[0] }));
+  const selPlaca = escolhe("Placa da máquina", Object.entries(colab.placas).filter(([k]) => mod.contexto[k]), m.placa, (v) => ({ modelo: m.modelo, placa: v }));
   return h("div", {}, topo, erro,
     h("div", { class: "stats" }, stat("power", "Máquina", nome, dica, cls),
       stat("coins", "Créditos", c.saldo == null ? "—" : n1(c.saldo), c.erro || (c.logado ? "disponíveis nesta conta" : "entre na conta para ver"), c.saldo < 10 ? "bad" : "ok"),
       stat("flame", "Gastando agora", c.taxa == null ? "—" : `${c.taxa.toFixed(2).replace(".", ",")}/h`, c.taxa > 0 ? `dura cerca de ${Math.floor(c.saldo / c.taxa)} h nesse ritmo` : "créditos por hora")),
+    m.aviso ? h("div", { class: "banner warn", style: "margin-top:14px" }, ic("alert"), m.aviso) : null,
     extra > 0 ? h("div", { class: "banner warn", style: "margin-top:14px" }, ic("alert"), `Há ${extra} outra(s) máquina(s) ligada(s) nesta conta. Encerre no site do Colab.`) : null,
     h("div", { class: "cols", style: "margin-top:14px" },
-      h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("power"), "Ligar e desligar"), h("div", { class: "row" }, botao),
+      h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("power"), "Ligar e desligar"), selModelo, selPlaca,
+        h("p", { class: "faint", style: "font-size:12px;margin-bottom:12px" }, `Conversa de até ${mil(mod.contexto[m.placa])} tokens.${off ? "" : " Para trocar, desligue a máquina."}`),
+        h("div", { class: "row" }, botao),
         h("div", { class: "kv", style: "margin-top:12px" }, h("span", { class: "mut" }, "Desligar sozinha sem uso por"), oc),
         h("p", { class: "faint", style: "font-size:12px;margin-top:10px" }, "Quem desliga é este computador. Antes de desligar ou suspender o PC, clique em Desligar.")),
       h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("key"), "Conta Google"),
