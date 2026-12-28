@@ -1,5 +1,5 @@
-# Roda DENTRO da máquina do Colab (enviado por `colab exec`): Strata + modelo + túnel.
-# Fala com o painel por linhas: "ETAPA n texto" (n = posição em ETAPAS do painel.py), "AVISO", "MODELO" e "TUNEL".
+# Roda DENTRO da máquina do Colab (enviado por `colab exec`): Strata + modelo.
+# Fala com o painel por linhas: "ETAPA n texto" (n = posição em ETAPAS do painel.py), "AVISO" e "MODELO".
 import json, os, re, subprocess, time, urllib.request
 
 MODELO, FAMILIA, CTX, CHAVE = (os.environ[k] for k in ("IA_MODELO", "IA_FAMILIA", "IA_CTX", "IA_CHAVE"))
@@ -41,7 +41,6 @@ def traduz(linha):
 etapa(1, "Baixando o programa")
 if not os.path.exists(os.path.expanduser("~/.local/bin/strata")):
     sh("curl -fsSL https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o /tmp/install.sh && sh /tmp/install.sh")
-sh("curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared && chmod +x /tmp/cloudflared")
 etapa(1, "Preparando o motor da placa")
 # --restart: se já houver um modelo nesta máquina, troca por este em vez de falhar.
 cmd = ["strata", "launch", "--family", FAMILIA, "--model", MODELO, "--context", CTX, "--vision", "off", "--parallel", "1", "--tune", "skip", "--access", "local",
@@ -71,16 +70,4 @@ teste = {"model": nome, "max_tokens": 300, "messages": [{"role": "user", "conten
          "tools": [{"type": "function", "function": {"name": "ler_arquivo", "description": "Lê um arquivo", "parameters": {"type": "object", "properties": {"caminho": {"type": "string"}}, "required": ["caminho"]}}}]}
 if not pede("/chat/completions", teste, 300)["choices"][0]["message"].get("tool_calls"):
     print("AVISO No teste, o modelo respondeu sem usar a ferramenta: pode falhar no jcode.", flush=True)
-print("MODELO " + nome, flush=True)
-
-etapa(5, "Abrindo o caminho até o pool")
-subprocess.Popen(["/tmp/cloudflared", "tunnel", "--url", "http://127.0.0.1:8095", "--http-host-header", "localhost:8095"],
-                 stdout=open("/tmp/tunel.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
-for _ in range(60):
-    achou = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open("/tmp/tunel.log").read())
-    if achou:
-        print("TUNEL " + achou.group(0), flush=True)
-        break
-    time.sleep(1)
-else:
-    raise RuntimeError("o túnel não abriu")
+print("MODELO " + nome, flush=True)  # última linha: o painel abre o caminho até aqui por SSH

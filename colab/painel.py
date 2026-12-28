@@ -37,6 +37,9 @@ MODELOS = {
 MODELO = next(iter(MODELOS))  # padrão
 ETAPAS = ["Pedir a máquina ao Google", "Instalar o Strata", "Baixar o modelo", "Conferir e carregar na placa", "Testar o modelo", "Ligar ao pool"]
 SESSAO = "ia-pool"
+# Caminho até a máquina: SSH do próprio Colab (sem endereço público). O pool, em contêiner, alcança este PC por 172.17.0.1.
+PONTE = os.environ.get("PONTE", "172.17.0.1:8096")
+CHAVE_SSH = Path(os.environ.get("CHAVE_SSH", str(Path.home() / ".config/colab-painel/ssh/id_ed25519")))
 CICLO = float(os.environ.get("CICLO", "60"))  # segundos entre as checagens do vigia
 MUDO = float(os.environ.get("MUDO", "75"))  # segundos que a máquina nova tem para dar o primeiro sinal
 MINUTO = float(os.environ.get("MINUTO", "60"))  # só o teste encurta
@@ -93,6 +96,7 @@ class Painel:
         # O painel caiu no meio de uma operação: pode haver máquina ligada gastando. O vigia desliga.
         if self.e["fase"] in ("ligando", "desligando"):
             self.e.update(fase="falha_desligar", erro="O painel reiniciou no meio da operação; desligando por segurança.")
+        self.ssh = None
         self.proc = None  # exec em andamento, para o Desligar poder interromper
         self.login = None
         self.login_url = ""
@@ -190,6 +194,11 @@ class Painel:
         with self.trava:
             if self.e["fase"] != "desligado":
                 raise Erro("A máquina já está ligada ou mudando de estado.")
+            self.ver_conta(True)
+            if not self.conta["logado"]:
+                raise Erro("Entre na conta Google primeiro.")
+            if self.conta.get("saldo", 0) <= 0:
+                raise Erro("Esta conta está sem créditos, e o Colab só permite este uso (SSH) com créditos. Entre com uma conta que tenha.")
             self.muda(fase="ligando", desde=time.time(), uso=0, url="", erro="", aviso="", etapa=0, passo=f"Esperando o Google liberar uma {self.e['placa']}. Pode levar alguns minutos.")
             escolha = (self.e["placa"], self.e["modelo"])
         threading.Thread(target=self._ligar, args=escolha, daemon=True).start()
@@ -203,7 +212,7 @@ class Painel:
                 colab("new", "-s", SESSAO, "--gpu", placa, espera=600)  # o CLI insiste sozinho quando o Google demora
             env = {"IA_MODELO": modelo, "IA_FAMILIA": m["familia"], "IA_CTX": ctx, "IA_EXTRA": m["extra"], "IA_CHAVE": chave}
             cmd = [COLAB, "exec", "-s", SESSAO, "--timeout", "900", *(x for k, v in env.items() for x in ("--env", f"{k}={v}")), "-f", str(AQUI / "maquina.py")]
-            url, fim = "", []
+            fim = []
             for vez in range(3):
                 with self.trava:
                     if self.e["fase"] != "ligando":
@@ -227,8 +236,6 @@ class Painel:
                         self.muda(etapa=int(linha[6]), passo=linha[8:200])
                     elif linha.startswith("MODELO "):
                         nome = linha[7:].strip()
-                    elif linha.startswith("TUNEL "):
-                        url = linha[6:].strip()
                 self.proc.wait()
                 mudo.cancel()
                 if falou.is_set() or self.e["fase"] != "ligando":
@@ -236,10 +243,12 @@ class Painel:
                 self.muda(passo=f"A máquina não respondeu; enviando de novo (tentativa {vez + 2} de 3)" if vez < 2 else "A máquina não respondeu")
             if self.e["fase"] != "ligando":
                 return  # o usuário mandou desligar no meio
-            if not re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", url) or not nome:
+            if self.proc.returncode or not nome:
                 raise Erro("A máquina não terminou de preparar: " + (fim[-1][:250] if fim else "sem saída"))
-            self.muda(passo="Testando o caminho até o pool")
-            self.espera_tunel(url, chave)
+            url = f"http://{PONTE}"
+            self.muda(etapa=5, passo="Abrindo o caminho até o pool")
+            self.abre_ponte()
+            self.espera_ponte(url, chave)
             pool_provedor(baseURL=url + "/v1", apiKey=chave, models=[nome], contexto=ctx, enabled=True, timeoutMs=300000)
             pool("POST", "/admin/reset", {})
             with self.trava:
@@ -252,7 +261,29 @@ class Painel:
         finally:
             self.conta["em"] = 0
 
-    def espera_tunel(self, url, chave):
+    def abre_ponte(self):
+        """Mantém o SSH de pé enquanto a máquina estiver em uso; caiu, reabre."""
+        if not CHAVE_SSH.exists():
+            CHAVE_SSH.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "colab-painel", "-f", str(CHAVE_SSH)], check=True)
+        cmd = ["ssh", "-N", "-L", f"{PONTE}:127.0.0.1:8095", "-i", str(CHAVE_SSH), "-o", f"ProxyCommand={COLAB} ssh --proxy-mode -s {SESSAO} -i {CHAVE_SSH}.pub",
+               "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=20", "-o", "ServerAliveCountMax=3",
+               # A máquina é nova a cada vez, e o caminho até ela já é autenticado pelo Google (HTTPS).
+               "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null", "-o", "LogLevel=ERROR", "root@colab-runtime"]
+
+        def manter():
+            while True:
+                with self.trava:
+                    if self.e["fase"] not in ("ligando", "ligado"):
+                        return
+                    self.ssh = p = subprocess.Popen(cmd, env=ENV, stdin=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+                erro = p.stderr.read()[-300:].strip()
+                p.wait()
+                print("ssh caiu:", erro, flush=True)
+                time.sleep(3)
+        threading.Thread(target=manter, daemon=True).start()
+
+    def espera_ponte(self, url, chave):
         for _ in range(30):
             try:
                 req = urllib.request.Request(url + "/v1/models", headers={"User-Agent": "pool-bridge/0.1", "Authorization": "Bearer " + chave})
@@ -262,7 +293,7 @@ class Painel:
             except (OSError, ValueError):
                 pass
             time.sleep(3)
-        raise Erro("O túnel abriu, mas o modelo não respondeu por ele.")
+        raise Erro("A máquina ficou pronta, mas o caminho até ela não abriu.")
 
     def desligar(self, motivo="", esperar=False):
         with self.trava:
@@ -271,6 +302,8 @@ class Painel:
             self.muda(fase="desligando", erro=motivo, passo="Desligando a máquina")
             if self.proc and self.proc.poll() is None:
                 self.proc.kill()
+            if self.ssh and self.ssh.poll() is None:
+                self.ssh.terminate()
         t = threading.Thread(target=self._desligar, args=(motivo,), daemon=True)
         t.start()
         if esperar:
@@ -317,7 +350,10 @@ class Painel:
         if time.time() - self.batida > 5 * MINUTO:
             self.batida = time.time()
             if SESSAO not in colab("sessions"):
-                self.desligar("O Colab encerrou a máquina (crédito ou limite de tempo).", esperar=True)
+                return self.desligar("O Colab encerrou a máquina (crédito ou limite de tempo).", esperar=True)
+            self.ver_conta(True)
+            if self.conta["logado"] and self.conta.get("saldo", 1) <= 0:
+                self.desligar("Os créditos desta conta acabaram.", esperar=True)
 
     def ver(self):
         if not (self.login and self.login.poll() is None):
@@ -399,6 +435,8 @@ def criar(p):
 
 if __name__ == "__main__":
     painel = Painel()
+    if painel.e["fase"] == "ligado":
+        painel.abre_ponte()  # o serviço reiniciou com a máquina em uso
     threading.Thread(target=painel.vigia, daemon=True).start()
     srv = criar(painel)
     print(f"atendendo em {SOQUETE}", flush=True)

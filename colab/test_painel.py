@@ -14,7 +14,7 @@ if not tem("tok"):
     print("After approving, Google will display an authorization code.", file=sys.stderr, flush=True)
     if input() != "4/codigo-certo": sys.exit(1)
     (d / "tok").touch()
-if a[0] == "usage": print("Current balance: 199.50 compute units\\nUsage rate: 1.20/hr\\nActive assignments: 1")
+if a[0] == "usage": print("Current balance: " + ("0.00" if tem("zerada") else "199.50") + " compute units\\nUsage rate: 1.20/hr\\nActive assignments: 1")
 if a[0] in ("new", "exec"): (d / a[0]).write_text(" ".join(a))
 if a[0] == "new":
     import time; time.sleep(1.0 if tem("lento") else 0); (d / "vm").touch()
@@ -26,7 +26,7 @@ if a[0] == "exec":
     if tem("quebra"): print("ETAPA 1 x", flush=True); print("RuntimeError: sem disco"); sys.exit(1)
     if tem("surda"):
         import time; (d / "surda").unlink(); time.sleep(60)
-    print("ETAPA 2 12 de 36 GB (33%)", flush=True); print("AVISO Lento.", flush=True); print("MODELO nome-servido", flush=True); print("TUNEL https://abc-def.trycloudflare.com", flush=True)
+    print("ETAPA 2 12 de 36 GB (33%)", flush=True); print("AVISO Lento.", flush=True); print("MODELO nome-servido", flush=True);
 """)
 falso.chmod(falso.stat().st_mode | stat.S_IEXEC)
 prov = {"id": "1", "name": "Colab Abliterado", "enabled": False}
@@ -56,17 +56,17 @@ def ate(p, fase):
     raise AssertionError(f"esperava {fase}, está {p.e}")
 
 
-p = m.Painel(); p.espera_tunel = lambda u, c: None
+p = m.Painel(); p.abre_ponte = lambda: None; p.espera_ponte = lambda u, c: None
 p.ver_conta(True); assert p.conta["logado"] is False
 assert "select_account" in p.entrar()["url"]
 try: p.codigo("4/codigo-errado"); raise AssertionError("aceitou código errado")
 except m.Erro: pass
 p.entrar(); p.codigo("4/codigo-certo"); assert p.conta["saldo"] == 199.5
 # liga e atualiza o pool
-p.ligar(); ate(p, "ligado"); assert prov["enabled"] and prov["baseURL"] == "https://abc-def.trycloudflare.com/v1"
+p.ligar(); ate(p, "ligado"); assert prov["enabled"] and prov["baseURL"] == "http://172.17.0.1:8096/v1"
 try: p.sair(); raise AssertionError("saiu com máquina ligada")
 except m.Erro: pass
-assert p.e["aviso"] == "Lento." and "--gpu T4" in (d / "new").read_text() and prov["contexto"] == 102400 and p.e["etapa"] == 2 and prov["models"] == ["nome-servido"]
+assert p.e["aviso"] == "Lento." and "--gpu T4" in (d / "new").read_text() and prov["contexto"] == 102400 and p.e["etapa"] == 5 and prov["models"] == ["nome-servido"]
 assert "IA_CHAVE=" + prov["apiKey"] in (d / "exec").read_text() and len(prov["apiKey"]) > 20
 # placa e modelo: só da lista, só se couber, só desligada; a escolha chega à máquina e ao pool
 G = "gsq-rco-chips-iq3_xxs"
@@ -80,6 +80,11 @@ p.escolher("L4", G); assert m.Painel().e["modelo"] == G
 p.ligar(); ate(p, "ligado"); assert "--gpu L4" in (d / "new").read_text() and f"IA_MODELO={G} --env IA_FAMILIA=glimmer --env IA_CTX=65536" in (d / "exec").read_text()
 assert prov["contexto"] == 65536
 p.desligar(esperar=True); p.escolher("T4", m.MODELO); p.ligar(); ate(p, "ligado")
+# conta sem créditos: recusa antes de criar a máquina, e desliga se acabarem no meio
+(d / "zerada").touch(); p.batida = 0; p.ronda(); assert p.e["fase"] == "desligado" and "acabaram" in p.e["erro"]
+try: p.ligar(); raise AssertionError("ligou sem créditos")
+except m.Erro as x: assert "sem créditos" in str(x)
+(d / "zerada").unlink(); p.ligar(); ate(p, "ligado")
 # uso recente segura; sem uso desliga
 p.e["uso"] = 0; log.append({"t": time.time() * 1000 + 300, "provider": "Colab Abliterado", "ok": True}); p.ronda(); assert p.e["fase"] == "ligado"
 log.clear(); p.e["uso"] = 0; p.ronda(); assert p.e["fase"] == "desligado" and not (d / "vm").exists() and prov["enabled"] is False
