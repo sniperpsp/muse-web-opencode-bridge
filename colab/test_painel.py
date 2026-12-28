@@ -42,7 +42,7 @@ class Pool(BaseHTTPRequestHandler):
 
 srv = HTTPServer(("127.0.0.1", 0), Pool); threading.Thread(target=srv.serve_forever, daemon=True).start()
 (d / "key").write_text("k")
-os.environ.update(COLAB_BIN=str(falso), COLAB_PY="/bin/false", POOL_URL=f"http://127.0.0.1:{srv.server_port}", POOL_KEY_FILE=str(d / "key"), ESTADO=str(d / "e.json"), MINUTO="0.02")
+os.environ.update(COLAB_BIN=str(falso), COLAB_PY="/bin/false", POOL_URL=f"http://127.0.0.1:{srv.server_port}", POOL_KEY_FILE=str(d / "key"), ESTADO=str(d / "e.json"), SOQUETE=str(d / "s" / "p.sock"), MINUTO="0.02")
 import painel as m
 
 
@@ -81,4 +81,9 @@ prov.clear(); prov.update(id="2", name="outro"); p.ligar(); ate(p, "ligado")
 assert prov["name"] == "Colab Abliterado" and prov["apiKey"] and prov["obliterado"] and prov["models"] == [m.MODELO] and prov["baseURL"].endswith("/v1")
 p.desligar(esperar=True); assert p.e["fase"] == "desligado"
 p.sair(); p.ver_conta(True); assert p.conta["logado"] is False
+# soquete: só o dono abre, e responde
+sv = m.criar(p); threading.Thread(target=sv.serve_forever, daemon=True).start()
+assert stat.S_IMODE(m.SOQUETE.stat().st_mode) == 0o600
+c = m.socket.socket(m.socket.AF_UNIX); c.connect(str(m.SOQUETE)); c.sendall(b"GET /api HTTP/1.0\r\n\r\n")
+r = b"".join(iter(lambda: c.recv(9999), b"")); assert b" 200 " in r and b'"fase": "desligado"' in r
 print("tudo certo")

@@ -7,3 +7,4 @@ services:
       - "127.0.0.1:4380:4380"   # só a sua máquina; a chave do pool fica em ./data/key
     volumes:
       - ./data:/data
+      - ${HOME}/.config/colab-painel/sock:/colab   # soquete do serviço colab/painel.py

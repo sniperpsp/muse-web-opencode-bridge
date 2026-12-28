@@ -30,6 +30,7 @@ const ICONS = {
   clock: "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20zM12 6v6l4 2",
   activity: "M22 12h-4l-3 9L9 3l-3 9H2",
   route: "M6 19a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM9 16h6a3 3 0 0 0 0-6h-1",
+  power: "M12 2v10M18.4 6.6a9 9 0 1 1-12.8 0",
   key: "M15 7a4 4 0 1 1-4.9 3.9L3 18v3h3l1-1v-2h2l1.5-1.5A4 4 0 0 1 15 7zM16 8h.01",
 };
 const ic = (name) => {
@@ -97,6 +98,7 @@ const avatar = (name) => { const [bg, fg] = tint(name); const el = h("div", { cl
 const VIEWS = {
   inicio: ["home", "Visão geral", "Saúde e consumo"],
   provedores: ["server", "Provedores", "Cadastro e ordem"],
+  colab: ["power", "Colab", "Ligar, desligar e créditos"],
   chamadas: ["list", "Chamadas", "Últimas 200"],
   conectar: ["plug", "Conectar", "OpenCode e outros"],
 };
@@ -283,6 +285,53 @@ function usageRow(p) {
     bar, s.balanceError ? h("div", { class: "msg bad", style: "margin-top:8px" }, `Não consegui consultar o saldo no provedor: ${s.balanceError}`) : null);
 }
 
+// ---- máquina do Colab ----
+let colab = null, colabErro = "", colabIndo = false;
+async function lerColab() {
+  if (colabIndo) return; // ler o saldo pode levar dezenas de segundos: nunca empilha pedidos
+  colabIndo = true;
+  try { colab = await api("/admin/colab"); if (!colabAcao) colabErro = ""; } catch (e) { colabErro = e.message; colabAcao = false; }
+  colabIndo = false;
+  const c = document.getElementById("codigo");
+  if (view() === "colab" && !c?.value && !document.querySelector(".modal") && !document.activeElement?.matches("select, input")) render();
+}
+let colabAcao = false; // o erro mostrado veio de um botão: fica na tela até a próxima ação
+async function mandaColab(rota, corpo) {
+  colabErro = ""; colabAcao = false;
+  try { await api(`/admin/colab/${rota}`, "POST", corpo || {}); } catch (e) { colabErro = e.message; colabAcao = true; }
+  try { colab = await api("/admin/colab"); } catch (e) { colabErro ||= e.message; }
+  render();
+}
+function paginaColab() {
+  const topo = page("Colab", "Máquina do Colab", "Liga uma GPU na sua conta Google e entra sozinha no pool-obliterado."), erro = h("div", { class: "msg bad", role: "alert" }, colabErro);
+  if (!colab) return h("div", {}, topo, colabErro ? erro : h("p", { class: "mut" }, "Carregando…"));
+  const m = colab.maquina, c = colab.conta, min = Math.max(0, Math.round((colab.agora - m.desde) / 60)), off = m.fase === "desligado";
+  const nome = { desligado: "Desligada", ligando: "Ligando…", ligado: "Ligada", desligando: "Desligando…", falha_desligar: "Não confirmou o desligamento" }[m.fase];
+  const cls = { desligado: "", ligado: "ok", falha_desligar: "bad" }[m.fase] ?? "acc";
+  const dica = m.fase === "ligado" ? `há ${min} min · desliga sozinha em ${m.resta} min sem uso` : m.fase === "ligando" ? `${m.passo} (${min} min)` : m.erro || m.passo || "nenhuma máquina ligada por aqui";
+  const acao = (txt, rota, pri, corpo) => h("button", { class: pri ? "pri" : "", onclick: (e) => { e.currentTarget.disabled = true; mandaColab(rota, corpo?.()); } }, txt);
+  const botao = off ? acao("Ligar", "ligar", true) : acao(m.fase === "ligando" ? "Cancelar e desligar" : "Desligar", "desligar", false);
+  botao.disabled = m.fase === "desligando" || (off && !c.logado);
+  const n1 = (x) => x.toFixed(1).replace(".", ","), extra = (c.maquinas || 0) - (off ? 0 : 1);
+  const cod = h("input", { id: "codigo", placeholder: "Código que o Google mostrar", autocomplete: "off" });
+  const oc = h("select", {}, [...new Set([10, 15, 30, 60, 120, m.ocioso])].sort((a, b) => a - b).map((v) => h("option", { value: v, selected: v === m.ocioso }, `${v} minutos`)));
+  oc.addEventListener("change", () => { oc.blur(); mandaColab("ocioso", { minutos: Number(oc.value) }); });
+  return h("div", {}, topo, erro,
+    h("div", { class: "stats" }, stat("power", "Máquina", nome, dica, cls),
+      stat("coins", "Créditos", c.saldo == null ? "—" : n1(c.saldo), c.erro || (c.logado ? "disponíveis nesta conta" : "entre na conta para ver"), c.saldo < 10 ? "bad" : "ok"),
+      stat("flame", "Gastando agora", c.taxa == null ? "—" : `${c.taxa.toFixed(2).replace(".", ",")}/h`, c.taxa > 0 ? `dura cerca de ${Math.floor(c.saldo / c.taxa)} h nesse ritmo` : "créditos por hora")),
+    extra > 0 ? h("div", { class: "banner warn", style: "margin-top:14px" }, ic("alert"), `Há ${extra} outra(s) máquina(s) ligada(s) nesta conta. Encerre no site do Colab.`) : null,
+    h("div", { class: "cols", style: "margin-top:14px" },
+      h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("power"), "Ligar e desligar"), h("div", { class: "row" }, botao),
+        h("div", { class: "kv", style: "margin-top:12px" }, h("span", { class: "mut" }, "Desligar sozinha sem uso por"), oc),
+        h("p", { class: "faint", style: "font-size:12px;margin-top:10px" }, "Quem desliga é este computador. Antes de desligar ou suspender o PC, clique em Desligar.")),
+      h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("key"), "Conta Google"),
+        c.logado ? [h("div", { class: "kv" }, h("span", {}, c.email || "Conta conectada"), acao("Sair da conta", "sair"))]
+          : colab.login_url ? [h("p", {}, "1. ", h("a", { href: colab.login_url, target: "_blank", rel: "noopener noreferrer" }, "Abra a página do Google"), ", escolha a conta e autorize."), h("p", { style: "margin:8px 0" }, "2. Cole o código aqui:"), cod,
+              h("div", { class: "row", style: "margin-top:10px" }, acao("Confirmar", "codigo", true, () => ({ codigo: cod.value })), acao("Gerar outro link", "entrar"))]
+            : acao("Entrar com o Google", "entrar", true))));
+}
+
 // ---- usar em outras plataformas ----
 function conectar() {
   const base = `${location.origin}/v1`, ids = ["pool-auto", "pool-visao", "pool-obliterado"], vis = new Set(["pool-visao"]), names = { "pool-auto": "POOL Auto (fallback entre as APIs)", "pool-visao": "POOL Visão (só modelos que leem imagem)", "pool-obliterado": "POOL Obliterado (só APIs obliteradas)" };
@@ -317,10 +366,11 @@ function conectar() {
 function render() {
   document.querySelectorAll(".modal").forEach((m) => m.remove());
   if (!key) return $app.replaceChildren(login());
-  const pages = { inicio, provedores, chamadas, conectar };
+  const pages = { inicio, provedores, colab: paginaColab, chamadas, conectar };
   $app.replaceChildren(h("div", { class: "shell" }, sidebar(), h("main", { class: "content" }, pages[view()]())));
 }
 
-window.addEventListener("hashchange", render);
+window.addEventListener("hashchange", () => { render(); if (view() === "colab") lerColab(); });
+setInterval(() => { if (key && view() === "colab" && !document.hidden) lerColab(); }, 4000);
 if (key) load().catch(() => render()); else render();
-setInterval(() => { if (key && !document.querySelector(".modal") && !document.activeElement?.matches("select, input")) load().catch(() => {}); }, 15000);
+setInterval(() => { if (key && view() !== "colab" && !document.querySelector(".modal") && !document.activeElement?.matches("select, input")) load().catch(() => {}); }, 15000);

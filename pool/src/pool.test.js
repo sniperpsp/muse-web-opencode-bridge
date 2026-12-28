@@ -214,3 +214,19 @@ test("obliterada: cadastro guarda a marca, edição sem o campo mantém, e mover
   await call(`/admin/providers/${o2.id}`, "PUT", { enabled: false }); assert.equal(await ctx("pool-obliterado"), 65536);
   assert.match((await call(`/admin/providers/${o.id}`, "PUT", { contexto: -1 })).error.message, /Contexto/);
 });
+
+test("página Colab: repassa ao soquete com a chave, traduz o erro e avisa quando o serviço está fora", async () => {
+  const sock = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "colab-")), "s"); process.env.COLAB_SOCK = sock;
+  const { store, pool } = mk([]), srv = createServer({ store, pool });
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok)); fakes.push(srv);
+  const call = async (p, method = "GET", k = store.key, body) => { const r = await fetch(`http://127.0.0.1:${srv.address().port}/admin/colab${p}`, { method, headers: { Authorization: `Bearer ${k}` }, body }); return [r.status, await r.json()]; };
+  assert.equal((await call(""))[0], 503);
+  const visto = [], f = http.createServer(async (q, r) => { let c = ""; for await (const d of q) c += d; visto.push([q.method, q.url, c]); r.writeHead(q.url === "/api/ligar" ? 400 : 200); r.end(q.url === "/api/ligar" ? '{"erro":"já ligada"}' : '{"ok":true}'); });
+  await new Promise((ok) => f.listen(sock, ok)); fakes.push(f);
+  assert.equal((await call("", "GET", "errada"))[0], 401);
+  assert.deepEqual(await call(""), [200, { ok: true }]);
+  assert.deepEqual(await call("/ocioso", "POST", undefined, '{"minutos":15}'), [200, { ok: true }]);
+  assert.deepEqual(await call("/ligar", "POST"), [400, { error: { message: "já ligada" } }]);
+  assert.equal((await call("/outra", "POST"))[0], 404);
+  assert.deepEqual(visto, [["GET", "/api", ""], ["POST", "/api/ocioso", '{"minutos":15}'], ["POST", "/api/ligar", "{}"]]);
+});

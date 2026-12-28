@@ -133,6 +133,18 @@ export function createServer({ store, pool }) {
     }
   }
 
+  // Página Colab: repassa ao serviço da máquina (colab/painel.py), que o contêiner alcança por um soquete de arquivo.
+  const colab = (method, rota, corpo) => new Promise((ok, no) => {
+    const fora = (m) => no(Object.assign(new Error(m), { status: 503 }));
+    const rq = http.request({ socketPath: process.env.COLAB_SOCK || "/colab/painel.sock", path: rota, method, headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(corpo) } }, (r) => {
+      const c = []; r.on("data", (d) => c.push(d)); r.on("error", () => fora("O serviço do Colab caiu no meio da resposta."));
+      r.on("end", () => { try { ok({ code: r.statusCode, j: JSON.parse(Buffer.concat(c)) }); } catch { fora("Resposta inválida do serviço do Colab."); } });
+    });
+    rq.on("error", () => fora("O serviço do Colab não está rodando. No WSL: systemctl --user restart colab-painel"));
+    rq.setTimeout(120000, () => rq.destroy(new Error("tempo")));
+    rq.end(corpo);
+  });
+
   async function admin(req, res, url) {
     const [, , ...seg] = url.pathname.split("/"); // /admin/<recurso>/<id>/<ação>
     const [rec, id, act] = seg, m = req.method, list = store.providers;
@@ -157,6 +169,10 @@ export function createServer({ store, pool }) {
     if (rec === "providers" && act === "models" && m === "POST") {
       const p = await find();
       try { return json(res, 200, { models: await pool.fetchModels(p) }); } catch (e) { return json(res, 502, { error: { message: `Não consegui listar modelos: ${e.message}` } }); }
+    }
+    if (rec === "colab" && (id ? m === "POST" && /^(entrar|codigo|sair|ligar|desligar|ocioso)$/.test(id) : m === "GET") && !act) {
+      const r = await colab(m, id ? `/api/${id}` : "/api", id ? JSON.stringify(await body(req, 1e4)) : "");
+      return json(res, r.code, r.code < 400 ? r.j : { error: { message: r.j.erro } });
     }
     if (rec === "log" && m === "GET") return json(res, 200, { log: pool.log });
     if (rec === "reset" && m === "POST") { pool.resetCooldowns(); return json(res, 200, { ok: true }); }

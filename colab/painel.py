@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Painel do Colab: entra na conta, liga e desliga a máquina, e desliga sozinho sem uso.
+"""Controle do Colab: entra na conta, liga e desliga a máquina, e desliga sozinho sem uso.
 
-Uma conta por vez, trocada à mão. Só escuta em 127.0.0.1. Usa o Colab CLI oficial.
+A tela é a página Colab do painel do pool. Sem porta: atende num soquete de arquivo que só este usuário abre.
+Uma conta por vez, trocada à mão. Usa o Colab CLI oficial.
 """
 import json
 import os
 import re
+import socket
 import subprocess
 import threading
 import time
@@ -14,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
-PORTA = int(os.environ.get("PORT", "4390"))
+SOQUETE = Path(os.environ.get("SOQUETE", str(Path.home() / ".config/colab-painel/sock/painel.sock")))
 COLAB = os.environ.get("COLAB_BIN", str(Path.home() / ".local/bin/colab"))
 COLAB_PY = os.environ.get("COLAB_PY", str(Path.home() / ".local/share/uv/tools/google-colab-cli/bin/python"))
 POOL = os.environ.get("POOL_URL", "http://127.0.0.1:4380")
@@ -279,36 +281,38 @@ class Painel:
         return {"maquina": e, "conta": {k: v for k, v in self.conta.items() if k != "em"}, "login_url": self.login_url, "agora": time.time()}
 
 
+class Servidor(ThreadingHTTPServer):
+    address_family = socket.AF_UNIX
+
+    def server_bind(self):
+        SOQUETE.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        SOQUETE.unlink(missing_ok=True)
+        antes = os.umask(0o177)
+        try:
+            self.socket.bind(self.server_address)
+        finally:
+            os.umask(antes)
+
+
 def criar(p):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
 
-        def manda(self, cod, corpo, tipo="application/json"):
-            b = corpo if isinstance(corpo, bytes) else json.dumps(corpo, ensure_ascii=False).encode()
+        def manda(self, cod, corpo):
+            b = json.dumps(corpo, ensure_ascii=False).encode()
             self.send_response(cod)
-            for k, v in {"Content-Type": tipo + "; charset=utf-8", "Content-Length": str(len(b)), "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
-                         "Content-Security-Policy": "default-src 'self'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"}.items():
-                self.send_header(k, v)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(b)))
             self.end_headers()
             self.wfile.write(b)
 
-        def local(self):
-            # Barra outro site do navegador (DNS rebinding e CSRF) mexendo na máquina.
-            return self.headers.get("Host", "").split(":")[0] in ("127.0.0.1", "localhost")
-
         def do_GET(self):
-            if not self.local():
-                return self.manda(403, {"erro": "Acesso só local."})
-            if self.path == "/":
-                return self.manda(200, (AQUI / "index.html").read_bytes(), "text/html")
             if self.path == "/api":
                 return self.manda(200, p.ver())
             self.manda(404, {"erro": "Não encontrado."})
 
         def do_POST(self):
-            if not self.local() or self.headers.get("X-Painel") != "1":
-                return self.manda(403, {"erro": "Acesso só pelo painel."})
             try:
                 n = int(self.headers.get("Content-Length") or 0)
                 if n > 10000:
@@ -341,11 +345,12 @@ def criar(p):
                 print("erro:", repr(x), flush=True)
                 self.manda(500, {"erro": "Erro interno do painel."})
 
-    return ThreadingHTTPServer(("127.0.0.1", PORTA), H)
+    return Servidor(str(SOQUETE), H)
 
 
 if __name__ == "__main__":
     painel = Painel()
     threading.Thread(target=painel.vigia, daemon=True).start()
-    print(f"painel em http://127.0.0.1:{PORTA}", flush=True)
-    criar(painel).serve_forever()
+    srv = criar(painel)
+    print(f"atendendo em {SOQUETE}", flush=True)
+    srv.serve_forever()
