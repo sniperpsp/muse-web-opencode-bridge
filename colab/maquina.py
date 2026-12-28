@@ -2,7 +2,7 @@
 import json, os, re, subprocess, time, urllib.request
 
 MODELO = os.environ["IA_MODELO"]
-CTX = os.environ.get("IA_CTX", "16384")
+CTX = os.environ.get("IA_CTX", "32768")
 OLLAMA = "http://127.0.0.1:11434"
 
 
@@ -26,7 +26,8 @@ sh("apt-get update -qq && apt-get install -y -qq zstd")
 sh("curl -fsSL https://ollama.com/install.sh | sh")
 sh("curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared")
 
-env = {**os.environ, "OLLAMA_KEEP_ALIVE": "-1", "OLLAMA_CONTEXT_LENGTH": CTX}
+# Memória da conversa em 8 bits (q8_0, exige flash attention): é o que faz 32 mil tokens caberem na T4.
+env = {**os.environ, "OLLAMA_KEEP_ALIVE": "-1", "OLLAMA_CONTEXT_LENGTH": CTX, "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0"}
 subprocess.Popen(["ollama", "serve"], env=env, stdout=open("/tmp/ollama.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
 for _ in range(60):
     try:

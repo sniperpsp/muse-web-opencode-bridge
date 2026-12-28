@@ -6,7 +6,8 @@ Liga e desliga a máquina do Colab que serve o modelo do provedor "Colab Abliter
 - **Ligar:** cria uma T4 (Colab CLI), instala o Ollama, carrega o modelo, abre o túnel e atualiza a URL no pool.
 - **Desligar:** desativa no pool, encerra a máquina e confere com o Colab. Se não confirmar, tenta de novo a cada minuto.
 - **Sem uso:** desliga sozinho (padrão 30 min), contando a última resposta do provedor no log do pool.
-- **Contexto:** a conversa fica no cliente (jcode/OpenCode), que reenvia o histórico a cada pedido. O limite é o do modelo (16 mil tokens).
+- **Contexto:** a conversa fica no cliente (jcode/OpenCode), que reenvia o histórico a cada pedido. O limite é o do modelo (32 mil tokens).
+- **`jcode-colab`:** jcode sem as regras globais nem skills e com 6 ferramentas, para sobrar espaço (o normal gasta ~9 mil tokens só de instruções). Regras dele em `~/.jcode-colab/external/AGENTS.md`.
 
 Instalar: `uv tool install google-colab-cli --with keyrings.alt`. O token fica em `~/.local/share/python_keyring/` (0600), fora do repositório.
 Serviço: `systemctl --user status colab-painel`. Teste (simulado): `python3 test_painel.py`.

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# jcode enxuto para o modelo do Colab: sem as regras globais nem skills, 6 ferramentas. O jcode normal não muda.
+set -euo pipefail
+export JCODE_HOME="$HOME/.jcode-colab" JCODE_TOOL_PROFILE=minimal JCODE_NO_TELEMETRY=1
+REGRAS="$JCODE_HOME/external/AGENTS.md"
+mkdir -p "${REGRAS%/*}"
+[ -f "$REGRAS" ] || echo "Responda sempre em português do Brasil." > "$REGRAS"
+# Soquete próprio: no compartilhado, a conversa cairia no servidor do jcode normal, com as regras de volta.
+exec jcode --socket "${XDG_RUNTIME_DIR:-/tmp}/jcode-colab.sock" -p openai-compatible -m pool-obliterado "$@"
