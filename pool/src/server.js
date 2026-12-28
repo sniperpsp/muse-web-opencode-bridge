@@ -182,10 +182,10 @@ export function createServer({ store, pool }) {
       if (!auth(req, res)) return;
       if (url.pathname === "/v1/models" && req.method === "GET") {
         // Sem context_length o jcode supõe 200 mil, não compacta a tempo e trava no 400 da IA local.
-        // Obliterada sem contexto informado: 32768, o que o painel do Colab usa. pool-obliterado segue a primeira ligada do grupo.
-        const ctx = (p) => p?.contexto || (p?.obliterado ? 32768 : 0), pares = pool.pairs();
+        // Obliterada sem contexto informado: 32768, o que o painel do Colab usa. pool-obliterado usa o menor das ligadas, para a conversa caber em qualquer uma.
+        const ctx = (p) => p?.contexto || (p?.obliterado ? 32768 : 0), pares = pool.pairs(), obl = pares.filter((x) => x.p.obliterado).map((x) => ctx(x.p));
         const item = (id, n) => ({ id, object: "model", owned_by: "pool", ...(n && { context_length: n }) });
-        return json(res, 200, { object: "list", data: [...AUTO.map((id) => item(id, id === "pool-obliterado" && ctx(pares.find((x) => x.p.obliterado)?.p))), ...pares.map((x) => item(`${x.p.name}/${x.model}`, ctx(x.p)))] });
+        return json(res, 200, { object: "list", data: [...AUTO.map((id) => item(id, id === "pool-obliterado" && obl.length && Math.min(...obl))), ...pares.map((x) => item(`${x.p.name}/${x.model}`, ctx(x.p)))] });
       }
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") return await chat(req, res);
       if (url.pathname === "/v1/messages" && req.method === "POST") return await messages(req, res);

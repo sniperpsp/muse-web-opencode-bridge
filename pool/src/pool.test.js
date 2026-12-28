@@ -210,5 +210,7 @@ test("obliterada: cadastro guarda a marca, edição sem o campo mantém, e mover
   await call(`/admin/providers/${o.id}`, "PUT", { contexto: 65536 });
   assert.equal((await call(`/admin/providers/${o.id}`, "PUT", { rpm: 6 })).contexto, 65536, "edição sem o campo mantém");
   assert.deepEqual([await ctx("pool-obliterado"), await ctx("O/m")], [65536, 65536]);
+  const o2 = await novo("O2", true); assert.equal(await ctx("pool-obliterado"), 32768, "vale o menor das ligadas");
+  await call(`/admin/providers/${o2.id}`, "PUT", { enabled: false }); assert.equal(await ctx("pool-obliterado"), 65536);
   assert.match((await call(`/admin/providers/${o.id}`, "PUT", { contexto: -1 })).error.message, /Contexto/);
 });
