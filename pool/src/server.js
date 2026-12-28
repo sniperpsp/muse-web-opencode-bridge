@@ -27,12 +27,15 @@ function clean(b, old) {
   const rpm = Number(b.rpm ?? old?.rpm ?? 0), timeoutMs = Number(b.timeoutMs ?? old?.timeoutMs ?? 120000);
   if (!Number.isInteger(rpm) || rpm < 0 || rpm > 10000) throw e("Limite por minuto: número de 0 a 10000 (0 = sem limite).");
   if (!Number.isInteger(timeoutMs) || timeoutMs < 5000 || timeoutMs > 600000) throw e("Tempo limite: de 5000 a 600000 ms.");
+  // Tamanho máximo da conversa (tokens) que o provedor aceita; 0 = não informado.
+  const contexto = Number(b.contexto ?? old?.contexto ?? 0);
+  if (!Number.isInteger(contexto) || contexto < 0 || contexto > 1e7) throw e("Contexto: número inteiro de tokens (0 = não informado).");
   const vision = (Array.isArray(b.vision) ? b.vision : old?.vision || []).map((m) => String(m).trim()).filter((m) => models.includes(m));
   const saldoAuto = !!(b.saldoAuto ?? old?.saldoAuto ?? false);
   const tokensPorUsd = Number(b.tokensPorUsd ?? old?.tokensPorUsd ?? 10000);
   if (!(tokensPorUsd > 0 && tokensPorUsd <= 1e9)) throw e("Tokens por US$: número maior que 0.");
   const midia = (Array.isArray(b.midia) ? b.midia : old?.midia || []).filter((m) => m === "imagem" || m === "video");
-  return { name, baseURL, apiKey, models, vision, midia: [...new Set(midia)], obliterado: !!(b.obliterado ?? old?.obliterado ?? false), rpm, timeoutMs, saldoAuto, tokensPorUsd, quota: old?.quota, enabled: b.enabled ?? old?.enabled ?? true };
+  return { name, baseURL, apiKey, models, vision, midia: [...new Set(midia)], obliterado: !!(b.obliterado ?? old?.obliterado ?? false), contexto, rpm, timeoutMs, saldoAuto, tokensPorUsd, quota: old?.quota, enabled: b.enabled ?? old?.enabled ?? true };
 }
 
 export function createServer({ store, pool }) {
@@ -62,7 +65,7 @@ export function createServer({ store, pool }) {
     if (!Number.isFinite(n) || n < 0) throw Object.assign(new Error("Saldo: número de tokens (0 ou mais)."), { status: 400 });
     p.quota = { tokens: Math.round(n), asOfTotal: store.usage[p.id]?.total || 0, at: Date.now() };
   };
-  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], midia: p.midia || [], obliterado: !!p.obliterado, rpm: p.rpm, timeoutMs: p.timeoutMs, saldoAuto: !!p.saldoAuto, tokensPorUsd: p.tokensPorUsd || 10000, saldoInformado: p.quota?.tokens ?? null, enabled: p.enabled, state: pool.state(p) });
+  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], midia: p.midia || [], obliterado: !!p.obliterado, contexto: p.contexto || 0, rpm: p.rpm, timeoutMs: p.timeoutMs, saldoAuto: !!p.saldoAuto, tokensPorUsd: p.tokensPorUsd || 10000, saldoInformado: p.quota?.tokens ?? null, enabled: p.enabled, state: pool.state(p) });
 
   async function chat(req, res) {
     const b = await body(req, 50 * 1024 * 1024);
@@ -179,9 +182,10 @@ export function createServer({ store, pool }) {
       if (!auth(req, res)) return;
       if (url.pathname === "/v1/models" && req.method === "GET") {
         // Sem context_length o jcode supõe 200 mil, não compacta a tempo e trava no 400 da IA local.
-        // ponytail: 32768 fixo para as obliteradas (PC Local e Colab usam isso); vira campo do provedor se um dia diferirem.
-        const item = (id, obl) => ({ id, object: "model", owned_by: "pool", ...(obl && { context_length: 32768 }) });
-        return json(res, 200, { object: "list", data: [...AUTO.map((id) => item(id, id === "pool-obliterado")), ...pool.pairs().map((x) => item(`${x.p.name}/${x.model}`, x.p.obliterado))] });
+        // Obliterada sem contexto informado: 32768, o que o painel do Colab usa. pool-obliterado segue a primeira ligada do grupo.
+        const ctx = (p) => p?.contexto || (p?.obliterado ? 32768 : 0), pares = pool.pairs();
+        const item = (id, n) => ({ id, object: "model", owned_by: "pool", ...(n && { context_length: n }) });
+        return json(res, 200, { object: "list", data: [...AUTO.map((id) => item(id, id === "pool-obliterado" && ctx(pares.find((x) => x.p.obliterado)?.p))), ...pares.map((x) => item(`${x.p.name}/${x.model}`, ctx(x.p)))] });
       }
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") return await chat(req, res);
       if (url.pathname === "/v1/messages" && req.method === "POST") return await messages(req, res);

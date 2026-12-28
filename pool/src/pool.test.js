@@ -205,6 +205,10 @@ test("obliterada: cadastro guarda a marca, edição sem o campo mantém, e mover
   assert.equal((await call(`/admin/providers/${o.id}`, "PUT", { rpm: 5 })).obliterado, true);
   await call(`/admin/providers/${b.id}/move`, "POST", { dir: -1 });
   assert.deepEqual(store.providers.map((p) => p.name), ["B", "O", "A"]);
-  const ms = (await call("/v1/models", "GET")).data, ctx = (id) => ms.find((m) => m.id === id).context_length;
-  assert.deepEqual([ctx("pool-obliterado"), ctx("pool-auto")], [32768, undefined]);
+  const ctx = async (id) => (await call("/v1/models", "GET")).data.find((m) => m.id === id).context_length;
+  assert.deepEqual([await ctx("pool-obliterado"), await ctx("pool-auto")], [32768, undefined]);
+  await call(`/admin/providers/${o.id}`, "PUT", { contexto: 65536 });
+  assert.equal((await call(`/admin/providers/${o.id}`, "PUT", { rpm: 6 })).contexto, 65536, "edição sem o campo mantém");
+  assert.deepEqual([await ctx("pool-obliterado"), await ctx("O/m")], [65536, 65536]);
+  assert.match((await call(`/admin/providers/${o.id}`, "PUT", { contexto: -1 })).error.message, /Contexto/);
 });
