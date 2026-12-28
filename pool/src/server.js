@@ -178,8 +178,10 @@ export function createServer({ store, pool }) {
       if (!url.pathname.startsWith("/v1/") && !url.pathname.startsWith("/admin/")) return json(res, 404, { error: { message: "Não encontrado." } });
       if (!auth(req, res)) return;
       if (url.pathname === "/v1/models" && req.method === "GET") {
-        const ids = [...AUTO, ...pool.pairs().map((x) => `${x.p.name}/${x.model}`)];
-        return json(res, 200, { object: "list", data: ids.map((id) => ({ id, object: "model", owned_by: "pool" })) });
+        // Sem context_length o jcode supõe 200 mil, não compacta a tempo e trava no 400 da IA local.
+        // ponytail: 32768 fixo para as obliteradas (PC Local e Colab usam isso); vira campo do provedor se um dia diferirem.
+        const item = (id, obl) => ({ id, object: "model", owned_by: "pool", ...(obl && { context_length: 32768 }) });
+        return json(res, 200, { object: "list", data: [...AUTO.map((id) => item(id, id === "pool-obliterado")), ...pool.pairs().map((x) => item(`${x.p.name}/${x.model}`, x.p.obliterado))] });
       }
       if (url.pathname === "/v1/chat/completions" && req.method === "POST") return await chat(req, res);
       if (url.pathname === "/v1/messages" && req.method === "POST") return await messages(req, res);
