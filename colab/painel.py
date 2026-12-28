@@ -7,6 +7,7 @@ Uma conta por vez, trocada à mão. Usa o Colab CLI oficial.
 import json
 import os
 import re
+import secrets
 import socket
 import subprocess
 import threading
@@ -24,17 +25,20 @@ POOL_KEY = Path(os.environ.get("POOL_KEY_FILE", str(AQUI.parent / "pool/data/key
 ESTADO = Path(os.environ.get("ESTADO", str(Path.home() / ".config/colab-painel/estado.json")))
 PROVEDOR = os.environ.get("PROVEDOR", "Colab Abliterado")
 PLACAS = {"T4": "T4 · 16 GB, a mais barata (~1,34 crédito/h)", "L4": "L4 · 24 GB, gasta mais", "A100": "A100 · 40 GB, a que mais gasta"}
-# modelo: (nome na tela, {placa: tamanho máximo da conversa em tokens}). Placa ausente = o modelo não cabe nela.
-# Ao incluir outro: arquivo único (o Ollama não junta GGUF dividido) e, para o jcode, com suporte a ferramentas.
+# Modelos do catálogo do Strata. contexto: {placa: tamanho máximo da conversa em tokens}; placa ausente = não serve nela.
 MODELOS = {
-    "hf.co/mradermacher/DeepSeek-R1-Distill-Qwen-14B-abliterated-v2-GGUF:Q4_K_M": ("DeepSeek R1 14B · só conversa, sem ferramentas", {"T4": 32768, "L4": 65536, "A100": 65536}),
-    "huihui_ai/qwen3.5-abliterated:9b": ("Qwen 3.5 9B · leve, usa ferramentas (jcode)", {"T4": 32768, "L4": 65536, "A100": 65536}),
-    "huihui_ai/qwen3-abliterated:14b-v2": ("Qwen 3 14B · usa ferramentas (jcode)", {"T4": 32768, "L4": 40960, "A100": 40960}),
-    "huihui_ai/qwen3.8-abliterated:27b": ("Qwen 3.8 27B · o mais forte, usa ferramentas (jcode)", {"L4": 65536, "A100": 65536}),
+    # Medido na T4: 54 tokens/s, lê 800/s; cabe inteiro na placa.
+    "gsq-rco-iq2_s-abliterated": {"nome": "Qwen4 35B abliterado · rápido, usa ferramentas (jcode)", "familia": "qwen4-35b-a3b", "extra": "--set ple-io=mmap",
+                                  "contexto": {"T4": 102400, "L4": 102400, "A100": 102400}},
+    # Na T4 funciona, mas a 11 tokens/s e lendo devagar demais para o jcode.
+    "gsq-rco-chips-iq3_xxs": {"nome": "Muse Glimmer 1.5 30B abliterado · o mais inteligente, usa ferramentas", "familia": "glimmer", "extra": "",
+                              "contexto": {"L4": 65536, "A100": 65536}},
 }
 MODELO = next(iter(MODELOS))  # padrão
+ETAPAS = ["Pedir a máquina ao Google", "Instalar o Strata", "Baixar o modelo", "Conferir e carregar na placa", "Testar o modelo", "Ligar ao pool"]
 SESSAO = "ia-pool"
 CICLO = float(os.environ.get("CICLO", "60"))  # segundos entre as checagens do vigia
+MUDO = float(os.environ.get("MUDO", "75"))  # segundos que a máquina nova tem para dar o primeiro sinal
 MINUTO = float(os.environ.get("MINUTO", "60"))  # só o teste encurta
 # WSL sem cofre de senhas: o token fica em arquivo 0600 na pasta do usuário.
 ENV = {**os.environ, "PYTHON_KEYRING_BACKEND": "keyrings.alt.file.PlaintextKeyring", "NO_COLOR": "1", "COLUMNS": "400"}
@@ -71,20 +75,20 @@ def pool_provedor(**mudanca):
     if p:
         pool("PUT", "/admin/providers/" + p["id"], mudanca)
     elif mudanca.get("baseURL"):
-        # Cadastro apagado: recria inteiro. O Ollama não confere a chave, mas o pool exige uma.
-        pool("POST", "/admin/providers", {"name": PROVEDOR, "apiKey": "ollama", "obliterado": True, **mudanca})
+        # Cadastro apagado: recria inteiro.
+        pool("POST", "/admin/providers", {"name": PROVEDOR, "obliterado": True, **mudanca})
 
 
 class Painel:
     def __init__(self):
         self.trava = threading.RLock()
         # fase: desligado | ligando | ligado | desligando | falha_desligar
-        self.e = {"fase": "desligado", "desde": 0, "uso": 0, "url": "", "passo": "", "erro": "", "aviso": "", "ocioso": 30, "placa": "T4", "modelo": MODELO}
+        self.e = {"fase": "desligado", "desde": 0, "uso": 0, "url": "", "etapa": 0, "passo": "", "erro": "", "aviso": "", "ocioso": 30, "placa": "T4", "modelo": MODELO}
         try:
             self.e.update(json.loads(ESTADO.read_text()))
         except (OSError, ValueError):
             pass
-        if self.e["placa"] not in MODELOS.get(self.e["modelo"], ("", {}))[1]:
+        if self.e["placa"] not in MODELOS.get(self.e["modelo"], {"contexto": {}})["contexto"]:
             self.e.update(placa="T4", modelo=MODELO)
         # O painel caiu no meio de uma operação: pode haver máquina ligada gastando. O vigia desliga.
         if self.e["fase"] in ("ligando", "desligando"):
@@ -175,8 +179,8 @@ class Painel:
     def escolher(self, placa, modelo):
         if not isinstance(modelo, str) or modelo not in MODELOS or not isinstance(placa, str) or placa not in PLACAS:
             raise Erro("Escolha uma placa e um modelo da lista.")
-        if placa not in MODELOS[modelo][1]:
-            raise Erro(f"Esse modelo não cabe na {placa}. Escolha uma placa maior.")
+        if placa not in MODELOS[modelo]["contexto"]:
+            raise Erro(f"Esse modelo não roda bem na {placa}. Escolha uma placa maior.")
         with self.trava:
             if self.e["fase"] != "desligado":
                 raise Erro("Desligue a máquina para trocar a placa ou o modelo.")
@@ -186,40 +190,57 @@ class Painel:
         with self.trava:
             if self.e["fase"] != "desligado":
                 raise Erro("A máquina já está ligada ou mudando de estado.")
-            self.muda(fase="ligando", desde=time.time(), uso=0, url="", erro="", aviso="", passo=f"Pedindo uma GPU {self.e['placa']} ao Colab")
+            self.muda(fase="ligando", desde=time.time(), uso=0, url="", erro="", aviso="", etapa=0, passo=f"Esperando o Google liberar uma {self.e['placa']}. Pode levar alguns minutos.")
             escolha = (self.e["placa"], self.e["modelo"])
         threading.Thread(target=self._ligar, args=escolha, daemon=True).start()
 
     def _ligar(self, placa, modelo):
-        ctx = MODELOS[modelo][1][placa]
+        m, chave, nome = MODELOS[modelo], secrets.token_urlsafe(24), ""
+        ctx = m["contexto"][placa]
         try:
-            colab("new", "-s", SESSAO, "--gpu", placa, espera=300)
-            with self.trava:
-                if self.e["fase"] != "ligando":
-                    # Cancelaram enquanto o Colab criava a máquina: ela nasceu depois do desligar. O vigia repete se falhar.
-                    self.muda(fase="falha_desligar", erro="Cancelado enquanto a máquina era criada.")
-                    self.desligar("Cancelado.")
-                    return
-                self.proc = subprocess.Popen([COLAB, "exec", "-s", SESSAO, "--timeout", "900", "--env", "IA_MODELO=" + modelo, "--env", f"IA_CTX={ctx}", "-f", str(AQUI / "maquina.py")],
-                                             env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            # Sobrou uma máquina nossa com a mesma placa (o painel caiu, por exemplo): usa essa em vez de pagar outra.
+            if not any(SESSAO in x and f"Hardware: {placa}" in x for x in colab("sessions").splitlines()):
+                colab("new", "-s", SESSAO, "--gpu", placa, espera=600)  # o CLI insiste sozinho quando o Google demora
+            env = {"IA_MODELO": modelo, "IA_FAMILIA": m["familia"], "IA_CTX": ctx, "IA_EXTRA": m["extra"], "IA_CHAVE": chave}
+            cmd = [COLAB, "exec", "-s", SESSAO, "--timeout", "900", *(x for k, v in env.items() for x in ("--env", f"{k}={v}")), "-f", str(AQUI / "maquina.py")]
             url, fim = "", []
-            for linha in self.proc.stdout:
-                linha = linha.strip()
-                fim = (fim + [linha])[-8:] if linha else fim
-                if linha.startswith("AVISO "):
-                    self.muda(aviso=(self.e["aviso"] + " " + linha[6:200]).strip())
-                elif linha.startswith("PASSO "):
-                    self.muda(passo=linha[6:200])
-                elif linha.startswith("TUNEL "):
-                    url = linha[6:].strip()
-            self.proc.wait()
+            for vez in range(3):
+                with self.trava:
+                    if self.e["fase"] != "ligando":
+                        # Cancelaram enquanto o Colab criava a máquina: ela nasceu depois do desligar. O vigia repete se falhar.
+                        self.muda(fase="falha_desligar", erro="Cancelado enquanto a máquina era criada.")
+                        self.desligar("Cancelado.")
+                        return
+                    self.proc = subprocess.Popen(cmd, env=ENV, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                # Máquina recém-criada às vezes perde o pedido e o CLI espera para sempre. O roteiro fala já no início: silêncio = reenviar.
+                falou = threading.Event()
+                mudo = threading.Timer(MUDO, lambda p=self.proc: falou.is_set() or p.kill())
+                mudo.daemon = True
+                mudo.start()
+                for linha in self.proc.stdout:
+                    linha = re.sub(r"\x1b\[[\d;]*m", "", linha).strip()
+                    fim = (fim + [linha])[-8:] if linha else fim
+                    if linha.startswith("AVISO "):
+                        self.muda(aviso=(self.e["aviso"] + " " + linha[6:200]).strip())
+                    elif re.match(r"ETAPA [1-5] ", linha):
+                        falou.set()
+                        self.muda(etapa=int(linha[6]), passo=linha[8:200])
+                    elif linha.startswith("MODELO "):
+                        nome = linha[7:].strip()
+                    elif linha.startswith("TUNEL "):
+                        url = linha[6:].strip()
+                self.proc.wait()
+                mudo.cancel()
+                if falou.is_set() or self.e["fase"] != "ligando":
+                    break
+                self.muda(passo=f"A máquina não respondeu; enviando de novo (tentativa {vez + 2} de 3)" if vez < 2 else "A máquina não respondeu")
             if self.e["fase"] != "ligando":
                 return  # o usuário mandou desligar no meio
-            if not re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", url):
+            if not re.fullmatch(r"https://[a-z0-9-]+\.trycloudflare\.com", url) or not nome:
                 raise Erro("A máquina não terminou de preparar: " + (fim[-1][:250] if fim else "sem saída"))
-            self.muda(passo="Testando o túnel")
-            self.espera_tunel(url)
-            pool_provedor(baseURL=url + "/v1", models=[modelo], contexto=ctx, enabled=True, timeoutMs=300000)
+            self.muda(passo="Testando o caminho até o pool")
+            self.espera_tunel(url, chave)
+            pool_provedor(baseURL=url + "/v1", apiKey=chave, models=[nome], contexto=ctx, enabled=True, timeoutMs=300000)
             pool("POST", "/admin/reset", {})
             with self.trava:
                 if self.e["fase"] == "ligando":
@@ -231,10 +252,10 @@ class Painel:
         finally:
             self.conta["em"] = 0
 
-    def espera_tunel(self, url):
+    def espera_tunel(self, url, chave):
         for _ in range(30):
             try:
-                req = urllib.request.Request(url + "/v1/models", headers={"User-Agent": "pool-bridge/0.1"})
+                req = urllib.request.Request(url + "/v1/models", headers={"User-Agent": "pool-bridge/0.1", "Authorization": "Bearer " + chave})
                 with urllib.request.urlopen(req, timeout=10) as r:
                     if json.load(r).get("data"):
                         return
@@ -304,7 +325,7 @@ class Painel:
         e = dict(self.e)
         e["resta"] = max(0, round(e["ocioso"] - (time.time() - e["uso"]) / MINUTO)) if e["fase"] == "ligado" else None
         return {"maquina": e, "conta": {k: v for k, v in self.conta.items() if k != "em"}, "login_url": self.login_url, "agora": time.time(),
-                "placas": PLACAS, "modelos": [{"id": k, "nome": n, "contexto": c} for k, (n, c) in MODELOS.items()]}
+                "placas": PLACAS, "etapas": ETAPAS, "modelos": [{"id": k, "nome": m["nome"], "contexto": m["contexto"]} for k, m in MODELOS.items()]}
 
 
 class Servidor(ThreadingHTTPServer):

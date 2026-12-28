@@ -130,3 +130,9 @@ tr:last-child td { border-bottom:0; } tbody tr:hover td { background:#ffffff05; 
   .brand { padding:4px 8px; } .sec, .nav small { display:none; } .side .bottom { margin-top:0; flex-direction:row; margin-left:auto; }
   .content { padding:18px 14px 70px; } .cols { grid-template-columns:1fr; } .phd h1 { font-size:27px; }
 }
+.etapas { list-style:none; margin:0; padding:0; display:grid; gap:10px; }
+.etapas li { display:flex; gap:12px; align-items:flex-start; color:var(--faint); } .etapas b { font-weight:500; } .etapas small { display:block; margin-top:2px; }
+.etapas .bola { flex:none; width:22px; height:22px; border-radius:50%; border:1px solid var(--line); display:grid; place-items:center; font-size:11.5px; }
+.etapas .feita { color:var(--mut); } .etapas .feita .bola { color:var(--ok); border-color:#4ade8045; }
+.etapas .atual { color:var(--tx); } .etapas .atual b { font-weight:600; } .etapas .atual .bola { background:var(--acc); color:#1b120c; border-color:transparent; animation:pulsa 1.4s ease-in-out infinite; }
+@keyframes pulsa { 50% { opacity:.45; } } @media (prefers-reduced-motion:reduce) { .etapas .bola { animation:none !important; } }

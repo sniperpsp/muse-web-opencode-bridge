@@ -308,7 +308,7 @@ function paginaColab() {
   const m = colab.maquina, c = colab.conta, min = Math.max(0, Math.round((colab.agora - m.desde) / 60)), off = m.fase === "desligado";
   const nome = { desligado: "Desligada", ligando: "Ligando…", ligado: "Ligada", desligando: "Desligando…", falha_desligar: "Não confirmou o desligamento" }[m.fase];
   const cls = { desligado: "", ligado: "ok", falha_desligar: "bad" }[m.fase] ?? "acc";
-  const dica = m.fase === "ligado" ? `há ${min} min · desliga sozinha em ${m.resta} min sem uso` : m.fase === "ligando" ? `${m.passo} (${min} min)` : m.erro || m.passo || "nenhuma máquina ligada por aqui";
+  const dica = m.fase === "ligado" ? `há ${min} min · desliga sozinha em ${m.resta} min sem uso` : m.fase === "ligando" ? `há ${min} min · etapa ${m.etapa + 1} de ${colab.etapas.length}` : (off ? "" : m.erro || m.passo) || "nenhuma máquina ligada por aqui";
   const acao = (txt, rota, pri, corpo) => h("button", { class: pri ? "pri" : "", onclick: (e) => { e.currentTarget.disabled = true; mandaColab(rota, corpo?.()); } }, txt);
   const botao = off ? acao("Ligar", "ligar", true) : acao(m.fase === "ligando" ? "Cancelar e desligar" : "Desligar", "desligar", false);
   botao.disabled = m.fase === "desligando" || (off && !c.logado);
@@ -330,9 +330,14 @@ function paginaColab() {
   return h("div", {}, topo, erro,
     h("div", { class: "stats" }, stat("power", "Máquina", nome, dica, cls),
       stat("coins", "Créditos", c.saldo == null ? "—" : n1(c.saldo), c.erro || (c.logado ? "disponíveis nesta conta" : "entre na conta para ver"), c.saldo < 10 ? "bad" : "ok"),
-      stat("flame", "Gastando agora", c.taxa == null ? "—" : `${c.taxa.toFixed(2).replace(".", ",")}/h`, c.taxa > 0 ? `dura cerca de ${Math.floor(c.saldo / c.taxa)} h nesse ritmo` : "créditos por hora")),
+      stat("flame", "Gastando agora", c.taxa == null ? "—" : `${c.taxa.toFixed(2).replace(".", ",")}/h`, c.taxa > 0 && c.saldo <= 0 ? "sem créditos: pode cair a qualquer momento" : c.taxa > 0 ? `dura cerca de ${Math.floor(c.saldo / c.taxa)} h nesse ritmo` : "créditos por hora")),
+    m.fase === "ligando" ? h("div", { class: "card", style: "margin-top:14px" }, h("h2", { style: "margin-top:0" }, ic("power"), "Ligando a máquina"),
+      h("ol", { class: "etapas" }, colab.etapas.map((t, i) => h("li", { class: i < m.etapa ? "feita" : i === m.etapa ? "atual" : "" },
+        h("span", { class: "bola" }, i < m.etapa ? "✓" : String(i + 1)), h("div", {}, h("b", {}, t), i === m.etapa ? h("small", { class: "mut" }, m.passo) : null))))) : null,
+    m.fase === "ligado" ? h("div", { class: "banner ok", style: "margin-top:14px" }, ic("check"), "Pronta para usar. No jcode, escolha o modelo que começa com “Colab Abliterado”.") : null,
+    m.erro && off ? h("div", { class: "banner bad", style: "margin-top:14px" }, ic("alert"), m.erro) : null,
     m.aviso ? h("div", { class: "banner warn", style: "margin-top:14px" }, ic("alert"), m.aviso) : null,
-    extra > 0 ? h("div", { class: "banner warn", style: "margin-top:14px" }, ic("alert"), `Há ${extra} outra(s) máquina(s) ligada(s) nesta conta. Encerre no site do Colab.`) : null,
+    extra > 0 ? h("div", { class: "banner warn", style: "margin-top:14px" }, ic("alert"), `Há ${extra} máquina(s) ligada(s) nesta conta que não foram criadas por este painel. Se não estiver usando, encerre em colab.research.google.com, em Gerenciar sessões.`) : null,
     h("div", { class: "cols", style: "margin-top:14px" },
       h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("power"), "Ligar e desligar"), selModelo, selPlaca,
         h("p", { class: "faint", style: "font-size:12px;margin-bottom:12px" }, `Conversa de até ${mil(mod.contexto[m.placa])} tokens.${off ? "" : " Para trocar, desligue a máquina."}`),

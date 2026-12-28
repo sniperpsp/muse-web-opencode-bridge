@@ -23,8 +23,10 @@ if a[0] == "stop":
     if tem("trava"): print("backend 503", file=sys.stderr); sys.exit(1)
     (d / "vm").unlink()
 if a[0] == "exec":
-    if tem("quebra"): print("RuntimeError: sem disco"); sys.exit(1)
-    print("PASSO Baixando", flush=True); print("AVISO Lento.", flush=True); print("TUNEL https://abc-def.trycloudflare.com", flush=True)
+    if tem("quebra"): print("ETAPA 1 x", flush=True); print("RuntimeError: sem disco"); sys.exit(1)
+    if tem("surda"):
+        import time; (d / "surda").unlink(); time.sleep(60)
+    print("ETAPA 2 12 de 36 GB (33%)", flush=True); print("AVISO Lento.", flush=True); print("MODELO nome-servido", flush=True); print("TUNEL https://abc-def.trycloudflare.com", flush=True)
 """)
 falso.chmod(falso.stat().st_mode | stat.S_IEXEC)
 prov = {"id": "1", "name": "Colab Abliterado", "enabled": False}
@@ -43,7 +45,7 @@ class Pool(BaseHTTPRequestHandler):
 
 srv = HTTPServer(("127.0.0.1", 0), Pool); threading.Thread(target=srv.serve_forever, daemon=True).start()
 (d / "key").write_text("k")
-os.environ.update(COLAB_BIN=str(falso), COLAB_PY="/bin/false", POOL_URL=f"http://127.0.0.1:{srv.server_port}", POOL_KEY_FILE=str(d / "key"), ESTADO=str(d / "e.json"), SOQUETE=str(d / "s" / "p.sock"), MINUTO="0.02")
+os.environ.update(COLAB_BIN=str(falso), COLAB_PY="/bin/false", POOL_URL=f"http://127.0.0.1:{srv.server_port}", POOL_KEY_FILE=str(d / "key"), ESTADO=str(d / "e.json"), SOQUETE=str(d / "s" / "p.sock"), MINUTO="0.02", MUDO="2")
 import painel as m
 
 
@@ -54,7 +56,7 @@ def ate(p, fase):
     raise AssertionError(f"esperava {fase}, está {p.e}")
 
 
-p = m.Painel(); p.espera_tunel = lambda u: None
+p = m.Painel(); p.espera_tunel = lambda u, c: None
 p.ver_conta(True); assert p.conta["logado"] is False
 assert "select_account" in p.entrar()["url"]
 try: p.codigo("4/codigo-errado"); raise AssertionError("aceitou código errado")
@@ -64,9 +66,10 @@ p.entrar(); p.codigo("4/codigo-certo"); assert p.conta["saldo"] == 199.5
 p.ligar(); ate(p, "ligado"); assert prov["enabled"] and prov["baseURL"] == "https://abc-def.trycloudflare.com/v1"
 try: p.sair(); raise AssertionError("saiu com máquina ligada")
 except m.Erro: pass
-assert p.e["aviso"] == "Lento." and "--gpu T4" in (d / "new").read_text() and prov["contexto"] == 32768
+assert p.e["aviso"] == "Lento." and "--gpu T4" in (d / "new").read_text() and prov["contexto"] == 102400 and p.e["etapa"] == 2 and prov["models"] == ["nome-servido"]
+assert "IA_CHAVE=" + prov["apiKey"] in (d / "exec").read_text() and len(prov["apiKey"]) > 20
 # placa e modelo: só da lista, só se couber, só desligada; a escolha chega à máquina e ao pool
-G = "huihui_ai/qwen3.8-abliterated:27b"
+G = "gsq-rco-chips-iq3_xxs"
 def recusa(*a):
     try: p.escolher(*a)
     except m.Erro: return
@@ -74,8 +77,8 @@ def recusa(*a):
 recusa("L4", G); p.desligar(esperar=True)
 for a in (("T4", G), ("L4", "x"), ("K80", G), (None, []), ({}, G)): recusa(*a)
 p.escolher("L4", G); assert m.Painel().e["modelo"] == G
-p.ligar(); ate(p, "ligado"); assert "--gpu L4" in (d / "new").read_text() and f"IA_MODELO={G} --env IA_CTX=65536" in (d / "exec").read_text()
-assert prov["models"] == [G] and prov["contexto"] == 65536
+p.ligar(); ate(p, "ligado"); assert "--gpu L4" in (d / "new").read_text() and f"IA_MODELO={G} --env IA_FAMILIA=glimmer --env IA_CTX=65536" in (d / "exec").read_text()
+assert prov["contexto"] == 65536
 p.desligar(esperar=True); p.escolher("T4", m.MODELO); p.ligar(); ate(p, "ligado")
 # uso recente segura; sem uso desliga
 p.e["uso"] = 0; log.append({"t": time.time() * 1000 + 300, "provider": "Colab Abliterado", "ok": True}); p.ronda(); assert p.e["fase"] == "ligado"
@@ -92,9 +95,13 @@ assert m.Painel().e["fase"] == "falha_desligar"
 (d / "lento").touch(); p.ligar(); time.sleep(0.2); p.desligar(esperar=True); time.sleep(2); ate(p, "desligado"); assert not (d / "vm").exists()
 # cadastro apagado no pool: desligar não quebra e ligar recria completo
 prov.clear(); prov.update(id="2", name="outro"); p.ligar(); ate(p, "ligado")
-assert prov["name"] == "Colab Abliterado" and prov["apiKey"] and prov["obliterado"] and prov["models"] == [m.MODELO] and prov["baseURL"].endswith("/v1")
+assert prov["name"] == "Colab Abliterado" and prov["apiKey"] and prov["obliterado"] and prov["models"] == ["nome-servido"] and prov["baseURL"].endswith("/v1")
 p.desligar(esperar=True); assert p.e["fase"] == "desligado"
 p.sair(); p.ver_conta(True); assert p.conta["logado"] is False
+# máquina nossa que sobrou é aproveitada, sem criar outra
+(d / "tok").touch(); (d / "lento").unlink(missing_ok=True); (d / "vm").touch(); (d / "new").unlink(); p.ligar(); ate(p, "ligado"); assert not (d / "new").exists(); p.desligar(esperar=True); (d / "tok").unlink()
+# máquina recém-criada que perde o primeiro pedido: reenvia sozinho
+(d / "tok").touch(); (d / "surda").touch(); p.ligar(); ate(p, "ligado"); assert not (d / "surda").exists(); p.desligar(esperar=True); (d / "tok").unlink()
 # soquete: só o dono abre, e responde
 sv = m.criar(p); threading.Thread(target=sv.serve_forever, daemon=True).start()
 assert stat.S_IMODE(m.SOQUETE.stat().st_mode) == 0o600

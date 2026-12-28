@@ -1,13 +1,16 @@
-# Roda DENTRO da máquina do Colab (enviado por `colab exec`): Ollama + modelo quente + túnel.
+# Roda DENTRO da máquina do Colab (enviado por `colab exec`): Strata + modelo + túnel.
+# Fala com o painel por linhas: "ETAPA n texto" (n = posição em ETAPAS do painel.py), "AVISO", "MODELO" e "TUNEL".
 import json, os, re, subprocess, time, urllib.request
 
-MODELO = os.environ["IA_MODELO"]
-CTX = os.environ.get("IA_CTX", "32768")
-OLLAMA = "http://127.0.0.1:11434"
+MODELO, FAMILIA, CTX, CHAVE = (os.environ[k] for k in ("IA_MODELO", "IA_FAMILIA", "IA_CTX", "IA_CHAVE"))
+EXTRA = os.environ.get("IA_EXTRA", "").split()
+API = "http://127.0.0.1:8095/v1"
+os.environ["PATH"] = os.path.expanduser("~/.local/bin") + ":" + os.environ["PATH"]
+LOG = "/tmp/strata.log"
 
 
-def diz(m):
-    print("PASSO " + m, flush=True)
+def etapa(n, m):
+    print(f"ETAPA {n} {m}", flush=True)
 
 
 def sh(cmd):
@@ -16,50 +19,62 @@ def sh(cmd):
         raise RuntimeError(f"falhou: {cmd[:60]} :: {(r.stderr or r.stdout)[-300:]}")
 
 
-def post(rota, corpo, espera):
-    req = urllib.request.Request(OLLAMA + rota, json.dumps(corpo).encode(), {"Content-Type": "application/json"})
-    return urllib.request.urlopen(req, timeout=espera)
+def pede(rota, corpo=None, espera=30):
+    req = urllib.request.Request(API + rota, json.dumps(corpo).encode() if corpo else None, {"Content-Type": "application/json", "Authorization": "Bearer " + CHAVE})
+    return json.load(urllib.request.urlopen(req, timeout=espera))
 
 
-diz("Instalando o Ollama")
-sh("apt-get update -qq && apt-get install -y -qq zstd")
-sh("curl -fsSL https://ollama.com/install.sh | sh")
-sh("curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /usr/local/bin/cloudflared && chmod +x /usr/local/bin/cloudflared")
+def traduz(linha):
+    """Linha do Strata -> (etapa, texto) para a tela; None = nada a mostrar."""
+    m = re.search(r"Downloading the model files: ([\d.]+) of ([\d.]+) GB", linha)
+    if m:
+        feito, total = map(float, m.groups())
+        return 2, f"{feito:.0f} de {total:.0f} GB ({100 * feito / total:.0f}%)"
+    m = re.search(r"Loading the model… (\d+) s", linha)
+    if m:
+        return 3, f"Carregando na placa há {m.group(1)} s"
+    if "hecking the files downloaded" in linha or "checking them" in linha:
+        return 3, "Conferindo os arquivos baixados"
+    return None
 
-# Memória da conversa em 8 bits (q8_0, exige flash attention): é o que faz a conversa caber na placa.
-env = {**os.environ, "OLLAMA_KEEP_ALIVE": "-1", "OLLAMA_CONTEXT_LENGTH": CTX, "OLLAMA_FLASH_ATTENTION": "1", "OLLAMA_KV_CACHE_TYPE": "q8_0"}
-subprocess.Popen(["ollama", "serve"], env=env, stdout=open("/tmp/ollama.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
-for _ in range(60):
-    try:
-        urllib.request.urlopen(OLLAMA, timeout=2)
+
+etapa(1, "Baixando o programa")
+if not os.path.exists(os.path.expanduser("~/.local/bin/strata")):
+    sh("curl -fsSL https://github.com/Niko1221/Strata/releases/latest/download/install.sh -o /tmp/install.sh && sh /tmp/install.sh")
+sh("curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64 -o /tmp/cloudflared && chmod +x /tmp/cloudflared")
+etapa(1, "Preparando o motor da placa")
+# --restart: se já houver um modelo nesta máquina, troca por este em vez de falhar.
+cmd = ["strata", "launch", "--family", FAMILIA, "--model", MODELO, "--context", CTX, "--vision", "off", "--parallel", "1", "--tune", "skip", "--access", "local",
+       "--port", "8095", "--api-key-env", "IA_CHAVE", "--save-preset", "ia-" + FAMILIA, "--restart", "--yes", "--no-tui", *EXTRA]
+with open(LOG, "w") as f:
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=f, stderr=subprocess.STDOUT, start_new_session=True)
+dito, limite = None, time.time() + 2400
+while True:
+    fim = p.poll() is not None
+    linhas = [x.strip() for x in re.split(r"[\r\n]+", open(LOG, errors="replace").read()) if x.strip()]
+    novo = next((t for t in map(traduz, reversed(linhas)) if t), None)
+    if novo and novo != dito:
+        dito = novo
+        etapa(*novo)
+    if fim:
         break
-    except Exception:
-        time.sleep(1)
-else:
-    raise RuntimeError("o Ollama não subiu")
+    if time.time() > limite:
+        p.kill()
+        raise RuntimeError("o modelo não carregou em 40 minutos")
+    time.sleep(3)
+if p.returncode:
+    raise RuntimeError("o Strata não ligou o modelo: " + " / ".join(linhas[-3:])[-300:])
 
-diz("Baixando o modelo")
-ultimo = -10
-for linha in post("/api/pull", {"model": MODELO}, 600):
-    d = json.loads(linha)
-    if d.get("error"):
-        raise RuntimeError(d["error"])
-    if d.get("total", 0) > 1e8:
-        pct = int(100 * d.get("completed", 0) / d["total"])
-        if pct >= ultimo + 10:
-            ultimo = pct
-            diz(f"Baixando o modelo: {pct}%")
+etapa(4, "Pedindo a primeira resposta")
+nome = pede("/models")["data"][0]["id"]
+teste = {"model": nome, "max_tokens": 300, "messages": [{"role": "user", "content": "Leia o arquivo /tmp/a.txt"}],
+         "tools": [{"type": "function", "function": {"name": "ler_arquivo", "description": "Lê um arquivo", "parameters": {"type": "object", "properties": {"caminho": {"type": "string"}}, "required": ["caminho"]}}}]}
+if not pede("/chat/completions", teste, 300)["choices"][0]["message"].get("tool_calls"):
+    print("AVISO No teste, o modelo respondeu sem usar a ferramenta: pode falhar no jcode.", flush=True)
+print("MODELO " + nome, flush=True)
 
-diz("Carregando o modelo na GPU")
-json.load(post("/api/generate", {"model": MODELO, "prompt": "oi", "stream": False, "options": {"num_predict": 3}}, 900))
-m = json.load(urllib.request.urlopen(OLLAMA + "/api/ps", timeout=10))["models"][0]
-if m.get("size_vram", 0) < m["size"]:
-    print("AVISO O modelo não coube inteiro na placa e vai responder devagar.", flush=True)
-if "tools" not in json.load(post("/api/show", {"model": MODELO}, 30)).get("capabilities", []):
-    print("AVISO Este modelo não aceita ferramentas: serve para conversar, mas não para o jcode mexer em arquivos.", flush=True)
-
-diz("Abrindo o túnel")
-subprocess.Popen(["cloudflared", "tunnel", "--url", OLLAMA, "--http-host-header", "localhost:11434"],
+etapa(5, "Abrindo o caminho até o pool")
+subprocess.Popen(["/tmp/cloudflared", "tunnel", "--url", "http://127.0.0.1:8095", "--http-host-header", "localhost:8095"],
                  stdout=open("/tmp/tunel.log", "w"), stderr=subprocess.STDOUT, start_new_session=True)
 for _ in range(60):
     achou = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", open("/tmp/tunel.log").read())
