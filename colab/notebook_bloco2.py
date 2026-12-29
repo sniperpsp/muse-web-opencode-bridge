@@ -1,4 +1,4 @@
-import hashlib, hmac, json, os, re, subprocess, threading, time, urllib.error, urllib.request
+import hashlib, hmac, http.client, json, os, queue, re, socket, subprocess, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from google.colab import userdata
 
@@ -16,27 +16,63 @@ try:
 except OSError:
     raise RuntimeError("Nenhum modelo ligado. Rode o bloco 1 até aparecer PRONTO e depois este.") from None
 
+PULSO = 15  # segundos entre os sinais de vida; a Cloudflare corta quem fica uns 100 s calado
+
 class Porta(BaseHTTPRequestHandler):  # só passa quem tem a chave
     def log_message(self, *a): pass
+    def cabecalho(self, status, tipo):
+        self.send_response(status)
+        self.send_header("Content-Type", tipo)
+        self.end_headers()
     def responde(self):
         corpo = self.rfile.read(int(self.headers.get("Content-Length") or 0)) or None
         if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), f"Bearer {CHAVE}".encode()):
             return self.send_error(401)
         if not self.path.startswith("/v1/"):
             return self.send_error(404)
-        req = urllib.request.Request("http://127.0.0.1:8095" + self.path, corpo, {"Content-Type": "application/json"}, method=self.command)
         try:
-            r = urllib.request.urlopen(req, timeout=900)
-        except urllib.error.HTTPError as e:
-            r = e
+            fluxo = json.loads(corpo or b"{}").get("stream") is True
+        except (ValueError, AttributeError):
+            return self.send_error(400)
+        con, fila, comecou = http.client.HTTPConnection("127.0.0.1", 8095, timeout=900), queue.Queue(), False
+        def chama():
+            try:
+                con.request(self.command, self.path, corpo, {"Content-Type": "application/json"})
+                fila.put(con.getresponse())
+            except (OSError, http.client.HTTPException):
+                fila.put(None)
+        threading.Thread(target=chama, daemon=True).start()
+        try:
+            while True:
+                try:
+                    r = fila.get(timeout=PULSO)
+                    break
+                except queue.Empty:
+                    if fluxo:
+                        if not comecou:
+                            comecou = True
+                            self.cabecalho(200, "text/event-stream")
+                        self.wfile.write(b": aguarde\n\n")
+                        self.wfile.flush()
+            if comecou and (r is None or r.status != 200):
+                motivo = r.read(2000).decode(errors="replace") if r else "o modelo não respondeu"
+                self.wfile.write(b"data: " + json.dumps({"error": {"message": motivo}}).encode() + b"\n\n")
+                return
+            if r is None:
+                return self.send_error(502)
+            if not comecou:
+                self.cabecalho(r.status, r.headers.get("Content-Type", "application/json"))
+            while parte := r.read1(65536):
+                self.wfile.write(parte)
+                self.wfile.flush()
         except OSError:
-            return self.send_error(502)
-        self.send_response(r.status)
-        self.send_header("Content-Type", r.headers.get("Content-Type", "application/json"))
-        self.end_headers()
-        while parte := r.read1(65536):
-            self.wfile.write(parte)
-            self.wfile.flush()
+            pass  # quem pediu desistiu
+        finally:  # solta o modelo na hora, mesmo no meio da leitura
+            try:
+                con.sock.shutdown(socket.SHUT_RDWR)
+            except (OSError, AttributeError):
+                pass
+            con.close()
     do_GET = do_POST = responde
 
 try:
