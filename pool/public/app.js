@@ -217,6 +217,7 @@ function form(p) {
   const list = h("div", { class: "models", hidden: true }), msg = h("div", { class: "msg" });
   const auto = h("input", { type: "checkbox", checked: !!p?.saldoAuto });
   const obl = h("input", { type: "checkbox", checked: !!p?.obliterado });
+  const semPensar = h("input", { type: "checkbox", checked: !!p?.semPensar });
   const geraImg = h("input", { type: "checkbox", checked: !!p?.midia?.includes("imagem") }), geraVid = h("input", { type: "checkbox", checked: !!p?.midia?.includes("video") });
   const fetchBtn = h("button", { onclick: async (e) => {
     const b = e.currentTarget; b.disabled = true; msg.className = "msg"; msg.textContent = "Buscando...";
@@ -232,7 +233,7 @@ function form(p) {
     b.disabled = false;
   } }, "Buscar modelos do provedor");
   async function save(keep) {
-    const body = { name: f.name.value, baseURL: f.baseURL.value, rpm: Number(f.rpm.value), timeoutMs: Number(f.timeoutMs.value), saldoAuto: auto.checked, tokensPorUsd: Number(f.tokensPorUsd.value), models: models.value.split("\n"), vision: vision.value.split("\n"), midia: [geraImg.checked && "imagem", geraVid.checked && "video"].filter(Boolean), obliterado: obl.checked };
+    const body = { name: f.name.value, baseURL: f.baseURL.value, rpm: Number(f.rpm.value), timeoutMs: Number(f.timeoutMs.value), saldoAuto: auto.checked, tokensPorUsd: Number(f.tokensPorUsd.value), models: models.value.split("\n"), vision: vision.value.split("\n"), midia: [geraImg.checked && "imagem", geraVid.checked && "video"].filter(Boolean), obliterado: obl.checked, semPensar: semPensar.checked };
     if (f.apiKey.value) body.apiKey = f.apiKey.value;
     if (f.saldo.value !== "" || p?.saldoInformado != null) body.saldo = f.saldo.value === "" ? null : Number(f.saldo.value);
     const saved = await api(p?.id ? `/admin/providers/${p.id}` : "/admin/providers", p?.id ? "PUT" : "POST", body);
@@ -242,6 +243,7 @@ function form(p) {
     h("h1", {}, p ? "Editar provedor" : "Novo provedor"),
     h("label", {}, "Nome (aparece como nome/modelo)"), f.name, h("label", {}, "URL base (a que termina em /v1)"), f.baseURL, h("label", {}, "Chave da API"), f.apiKey,
     h("label", { class: "check" }, obl, "API obliterada (entra só no pool-obliterado e sai do pool-auto)"),
+    h("label", { class: "check" }, semPensar, "Responder sem pensar (mais rápido; só para IA própria, e alguns modelos deixam de usar ferramentas)"),
     h("label", {}, "Modelos"), models, h("div", { style: "margin-top:8px" }, fetchBtn), list, h("label", {}, "Modelos que leem imagem (entram no pool-visao e nos pedidos com imagem)"), vision,
     h("label", {}, "Gera mídia (entra em /v1/images/generations e /v1/videos/generations, na ordem da lista)"),
     h("div", { class: "row" }, h("label", { class: "check" }, geraImg, "Gera imagem"), h("label", { class: "check" }, geraVid, "Gera vídeo")),

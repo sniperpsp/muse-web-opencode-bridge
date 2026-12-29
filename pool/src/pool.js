@@ -168,7 +168,8 @@ export class Pool {
         method: "POST", signal: ctl.signal,
         // Pontes de navegador (muse/deepseek/chatgpt) exigem um ID de sessão estável por conversa.
         headers: { Authorization: `Bearer ${p.apiKey}`, "Content-Type": "application/json", "User-Agent": "pool-bridge/0.1", ...(sid && { "X-OpenCode-Session-Id": sid }) },
-        body: JSON.stringify({ ...semImagem(body, p.vision?.includes(model)), model }),
+        // "Responder sem pensar": quem desliga o raciocínio é o modelo de conversa do servidor (llama.cpp, Strata, vLLM).
+        body: JSON.stringify({ ...semImagem(body, p.vision?.includes(model)), model, ...(p.semPensar && { chat_template_kwargs: { ...body.chat_template_kwargs, enable_thinking: false } }) }),
       });
       if (!res.ok) return { err: { status: res.status, retryAfter: res.headers.get("retry-after"), msg: (await res.text()).slice(0, 200) } };
       if (body.stream) {

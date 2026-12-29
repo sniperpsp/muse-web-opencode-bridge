@@ -230,3 +230,14 @@ test("página Colab: repassa ao soquete com a chave, traduz o erro e avisa quand
   assert.equal((await call("/outra", "POST"))[0], 404);
   assert.deepEqual(visto, [["GET", "/api", ""], ["POST", "/api/ocioso", '{"minutos":15}'], ["POST", "/api/ligar", "{}"]]);
 });
+test("semPensar: manda enable_thinking false só para o provedor marcado, e a edição sem o campo mantém", async () => {
+  const corpos = [], f = async (_u, o) => { corpos.push(JSON.parse(o.body)); return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] })); };
+  const { store, pool } = mk([]), srv = createServer({ store, pool }); pool.fetchImpl = f;
+  await new Promise((ok) => srv.listen(0, "127.0.0.1", ok)); fakes.push(srv);
+  const call = async (p, method, body) => (await fetch(`http://127.0.0.1:${srv.address().port}${p}`, { method, headers: { Authorization: `Bearer ${store.key}` }, body: JSON.stringify(body) })).json();
+  const a = await call("/admin/providers", "POST", { name: "A", baseURL: "http://x.test/v1", apiKey: "sk-1", models: ["m"], semPensar: true });
+  await call("/admin/providers", "POST", { name: "B", baseURL: "http://x.test/v1", apiKey: "sk-1", models: ["m"] });
+  assert.equal((await call(`/admin/providers/${a.id}`, "PUT", { rpm: 5 })).semPensar, true);
+  await pool.route({ model: "A/m", messages: [], chat_template_kwargs: { x: 1 } }); await pool.route({ model: "B/m", messages: [] });
+  assert.deepEqual(corpos.map((c) => c.chat_template_kwargs), [{ x: 1, enable_thinking: false }, undefined]);
+});

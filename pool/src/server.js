@@ -35,7 +35,7 @@ function clean(b, old) {
   const tokensPorUsd = Number(b.tokensPorUsd ?? old?.tokensPorUsd ?? 10000);
   if (!(tokensPorUsd > 0 && tokensPorUsd <= 1e9)) throw e("Tokens por US$: número maior que 0.");
   const midia = (Array.isArray(b.midia) ? b.midia : old?.midia || []).filter((m) => m === "imagem" || m === "video");
-  return { name, baseURL, apiKey, models, vision, midia: [...new Set(midia)], obliterado: !!(b.obliterado ?? old?.obliterado ?? false), contexto, rpm, timeoutMs, saldoAuto, tokensPorUsd, quota: old?.quota, enabled: b.enabled ?? old?.enabled ?? true };
+  return { name, baseURL, apiKey, models, vision, midia: [...new Set(midia)], obliterado: !!(b.obliterado ?? old?.obliterado ?? false), contexto, semPensar: !!(b.semPensar ?? old?.semPensar ?? false), rpm, timeoutMs, saldoAuto, tokensPorUsd, quota: old?.quota, enabled: b.enabled ?? old?.enabled ?? true };
 }
 
 export function createServer({ store, pool }) {
@@ -65,7 +65,7 @@ export function createServer({ store, pool }) {
     if (!Number.isFinite(n) || n < 0) throw Object.assign(new Error("Saldo: número de tokens (0 ou mais)."), { status: 400 });
     p.quota = { tokens: Math.round(n), asOfTotal: store.usage[p.id]?.total || 0, at: Date.now() };
   };
-  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], midia: p.midia || [], obliterado: !!p.obliterado, contexto: p.contexto || 0, rpm: p.rpm, timeoutMs: p.timeoutMs, saldoAuto: !!p.saldoAuto, tokensPorUsd: p.tokensPorUsd || 10000, saldoInformado: p.quota?.tokens ?? null, enabled: p.enabled, state: pool.state(p) });
+  const view = (p) => ({ id: p.id, name: p.name, baseURL: p.baseURL, keyMask: mask(p.apiKey), models: p.models, vision: p.vision || [], midia: p.midia || [], obliterado: !!p.obliterado, contexto: p.contexto || 0, semPensar: !!p.semPensar, rpm: p.rpm, timeoutMs: p.timeoutMs, saldoAuto: !!p.saldoAuto, tokensPorUsd: p.tokensPorUsd || 10000, saldoInformado: p.quota?.tokens ?? null, enabled: p.enabled, state: pool.state(p) });
 
   async function chat(req, res) {
     const b = await body(req, 50 * 1024 * 1024);
