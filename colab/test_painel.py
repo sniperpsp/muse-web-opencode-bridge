@@ -108,8 +108,30 @@ p.sair(); p.ver_conta(True); assert p.conta["logado"] is False
 # máquina recém-criada que perde o primeiro pedido: reenvia sozinho
 (d / "tok").touch(); (d / "surda").touch(); p.ligar(); ate(p, "ligado"); assert not (d / "surda").exists(); p.desligar(esperar=True); (d / "tok").unlink()
 # soquete: só o dono abre, e responde
-sv = m.criar(p); threading.Thread(target=sv.serve_forever, daemon=True).start()
+sv = m.criar(p, m.Local()); threading.Thread(target=sv.serve_forever, daemon=True).start()
 assert stat.S_IMODE(m.SOQUETE.stat().st_mode) == 0o600
 c = m.socket.socket(m.socket.AF_UNIX); c.connect(str(m.SOQUETE)); c.sendall(b"GET /api HTTP/1.0\r\n\r\n")
 r = b"".join(iter(lambda: c.recv(9999), b"")); assert b" 200 " in r and b'"fase": "desligado"' in r
+# IA do PC: um Strata falso que guarda se está ligado
+w = d / "st"; (w / "python").mkdir(parents=True); (w / "python/py").symlink_to(sys.executable); m.LOCAL_PY = str(w / "python/py")
+(w / "strata.py").write_text("""import sys, pathlib, json, time
+d = pathlib.Path(__file__).parent; a = sys.argv[2:]; on = d / "on"
+if "--status" in a: print(json.dumps({"running": [{"name": "abliterado", "state": "ready"}] if on.exists() else []})); print("texto extra")
+elif (d / "falha").exists(): print("sem memoria", file=sys.stderr); sys.exit(3)
+elif "--stop" in a: on.unlink()
+else: time.sleep(0.5); on.touch()
+""")
+prov.clear(); prov.update(id="3", name="PC Local", baseURL="http://172.17.0.1:8095/v1", enabled=False); L = m.Local()
+def fim():
+    for _ in range(200):
+        if not L.indo: return
+        time.sleep(0.05)
+    raise AssertionError("não terminou")
+assert L.ver() == {"fase": "desligado", "erro": ""}
+L.mudar(True); assert L.ver()["fase"] == "ligando" and not prov["enabled"]
+try: L.mudar(False); raise AssertionError("aceitou duas operações")
+except m.Erro: pass
+fim(); assert L.ver() == {"fase": "ligado", "erro": ""} and prov["enabled"]
+L.mudar(False); fim(); assert L.ver() == {"fase": "desligado", "erro": ""} and prov["enabled"] is False
+(w / "falha").touch(); L.mudar(True); fim(); assert L.ver() == {"fase": "desligado", "erro": "sem memoria"} and prov["enabled"] is False
 print("tudo certo")

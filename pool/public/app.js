@@ -65,8 +65,12 @@ const stat = (icon, label, value, hint, cls = "") => h("div", { class: "stat" },
 const page = (crumb, title, sub, ...actions) => h("div", {}, h("div", { class: "crumb" }, "Painel › ", h("b", {}, crumb)),
   h("div", { class: "phd" }, h("div", {}, h("h1", {}, title), h("p", {}, sub)), h("div", { class: "row" }, ...actions)));
 
+// IA do próprio PC: o botão do cartão liga e desliga o modelo, não só o cadastro.
+const ehLocal = (p) => p.baseURL.includes("172.17.0.1:8095");
+let local = null;
 async function load() {
   const [d, l] = await Promise.all([api("/admin/providers"), api("/admin/log").catch(() => ({ log: [] }))]);
+  if (d.providers.some(ehLocal)) local = await api("/admin/local").catch((e) => ({ fase: "desconhecido", erro: e.message }));
   data = d; log = l.log || []; render();
 }
 
@@ -82,6 +86,12 @@ function login() {
 // ---- estado de cada provedor ----
 function stateOf(p) {
   const s = p.state;
+  if (ehLocal(p) && local) {
+    if (local.fase === "ligando" || local.fase === "carregando") return ["warn", "ligando o modelo… leva alguns minutos"];
+    if (local.fase === "desligando") return ["warn", "desligando o modelo…"];
+    if (local.fase === "desligado") return ["", "modelo desligado no PC"];
+    if (!p.enabled && local.fase === "ligado") return ["warn", "modelo ligado no PC, mas fora do pool"];
+  }
   if (!p.enabled) return ["", "desligado"];
   if (s.blocked) return ["bad", s.blocked];
   if (s.tripped) return ["warn", `${s.tripped.reason} — volta em ${s.tripped.seconds}s`];
@@ -169,6 +179,18 @@ function tile(p, i) {
     out.className = "msg " + (r.ok ? "ok" : "bad"); out.textContent = r.ok ? `Respondeu em ${secs(r.ms)}: ${r.text}` : `Falhou (${r.status || "rede"}): ${r.msg}`;
     setTimeout(load, 1500);
   }, "", "play");
+  const liga = btn(p.enabled ? "Desligar" : "Ligar", async () => { await api(`/admin/providers/${p.id}`, "PUT", { enabled: !p.enabled }); await load(); }, p.enabled ? "" : "pri");
+  const mudaLocal = (rota) => async () => {
+    if (!confirm(rota === "ligar" ? "Ligar o modelo no PC? Ele usa a placa de vídeo e muita RAM: deixe uns 14 GB livres antes, senão fica lento."
+      : "Desligar o modelo no PC? Libera a RAM e a placa de vídeo. Conversas em andamento nele são interrompidas.")) return;
+    await api(`/admin/local/${rota}`, "POST", {}); await load();
+  };
+  const fase = ehLocal(p) && local?.fase, mudando = ["ligando", "desligando", "carregando"].includes(fase);
+  const botoes = !fase || fase === "desconhecido" ? [liga]
+    : mudando ? [h("button", { disabled: true }, fase === "desligando" ? "Desligando…" : "Ligando…")]
+    : fase === "desligado" ? [btn("Ligar no PC", mudaLocal("ligar"), "pri", "power")]
+    : [p.enabled ? null : liga, btn("Desligar do PC", mudaLocal("desligar"), "", "power")];
+  if (fase && local.erro) { out.className = "msg bad"; out.textContent = local.erro; }
   const u = p.state.used, rem = p.state.remaining;
   const body = isOpen ? h("div", { class: "tbody" },
     h("div", { class: "url" }, p.baseURL),
@@ -183,7 +205,7 @@ function tile(p, i) {
       h("div", { class: "row" }, btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }, "ic", null, "Subir na ordem"), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }, "ic", null, "Descer na ordem"))),
     h("div", { class: "tmet" }, h("span", {}, h("i", {}, "Restante"), h("b", { class: rem == null ? "mut" : "ok" }, rem == null ? "—" : num(rem))), h("span", {}, h("i", {}, "Consumido"), h("b", {}, num(u.total))), h("span", {}, h("i", {}, "Tempo médio"), h("b", {}, secs(p.state.avgMs)))),
     h("div", { class: "chips" }, p.models.slice(0, 3).map((m) => h("span", { class: "chip" }, m)), p.models.length > 3 ? h("span", { class: "chip more" }, `+${p.models.length - 3}`) : null),
-    h("div", { class: "tact" }, btn(p.enabled ? "Desligar" : "Ligar", async () => { await api(`/admin/providers/${p.id}`, "PUT", { enabled: !p.enabled }); await load(); }, p.enabled ? "" : "pri"), test, btn("Editar", async () => form(p)), toggle),
+    h("div", { class: "tact" }, botoes, test, btn("Editar", async () => form(p)), toggle),
     body, out);
 }
 
@@ -393,5 +415,6 @@ function render() {
 
 window.addEventListener("hashchange", () => { render(); if (view() === "colab") lerColab(); });
 setInterval(() => { if (key && view() === "colab" && !document.hidden) lerColab(); }, 4000);
+setInterval(() => { if (key && view() !== "colab" && ["ligando", "desligando", "carregando"].includes(local?.fase) && !document.querySelector(".modal")) load().catch(() => {}); }, 4000);
 if (key) load().catch(() => render()); else render();
 setInterval(() => { if (key && view() !== "colab" && !document.querySelector(".modal") && !document.activeElement?.matches("select, input")) load().catch(() => {}); }, 15000);

@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Controle do Colab: entra na conta, liga e desliga a máquina, e desliga sozinho sem uso.
 
+Também liga e desliga a IA local do Windows (Strata), pelo cartão dela no painel do pool.
+
 A tela é a página Colab do painel do pool. Sem porta: atende num soquete de arquivo que só este usuário abre.
 Uma conta por vez, trocada à mão. Usa o Colab CLI oficial.
 """
+import glob
 import json
 import os
 import re
@@ -44,6 +47,9 @@ CICLO = float(os.environ.get("CICLO", "60"))  # segundos entre as checagens do v
 MUDO = float(os.environ.get("MUDO", "75"))  # segundos que a máquina nova tem para dar o primeiro sinal
 MINUTO = float(os.environ.get("MINUTO", "60"))  # só o teste encurta
 # WSL sem cofre de senhas: o token fica em arquivo 0600 na pasta do usuário.
+PRESET = os.environ.get("PRESET", "Abliterado")  # preset do Strata que serve o PC Local
+LOCAL_URL = os.environ.get("LOCAL_URL", "172.17.0.1:8095")  # como o PC Local está cadastrado no pool (ver local/ponte.py)
+LOCAL_PY = os.environ.get("LOCAL_PY", "")  # só o teste troca
 ENV = {**os.environ, "PYTHON_KEYRING_BACKEND": "keyrings.alt.file.PlaintextKeyring", "NO_COLOR": "1", "COLUMNS": "400"}
 
 
@@ -364,6 +370,85 @@ class Painel:
                 "placas": PLACAS, "etapas": ETAPAS, "modelos": [{"id": k, "nome": m["nome"], "contexto": m["contexto"]} for k, m in MODELOS.items()]}
 
 
+class Local:
+    """Modelo do próprio PC (Strata no Windows). A verdade é o que o Strata responde; aqui só fica a operação em andamento."""
+    def __init__(self):
+        self.trava = threading.Lock()
+        self.indo = ""  # "" | ligando | desligando
+        self.erro = ""
+        self.lido = (0, "desconhecido", "")
+
+    def strata(self, *args, espera):
+        py = LOCAL_PY or next(iter(glob.glob("/mnt/c/Users/*/AppData/Local/Strata/terminal/current/python/python.exe")), "")
+        if not py:
+            raise Erro("Não achei o Strata neste PC.")
+        base = Path(py).parent.parent
+        prog = subprocess.run(["wslpath", "-w", str(base / "strata.py")], capture_output=True, text=True).stdout.strip() if not LOCAL_PY else str(base / "strata.py")
+        try:
+            r = subprocess.run([py, prog, "launch", *args], cwd="/mnt/c" if not LOCAL_PY else None, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=espera)
+        except subprocess.TimeoutExpired:
+            raise Erro(f"O Strata não respondeu em {espera} s.")
+        except OSError as x:
+            raise Erro(f"Não consegui chamar o Strata: {x}")
+        if r.returncode:
+            linhas = [x for x in (r.stdout + r.stderr).splitlines() if x.strip()]
+            raise Erro(linhas[-1][:300] if linhas else "O Strata falhou.")
+        return r.stdout
+
+    def estado(self):
+        """ligado | carregando | desligado"""
+        saida = self.strata("--status", "--output", "json", espera=20)
+        try:
+            j = next(json.loads(x) for x in saida.splitlines() if x.startswith("{"))
+            nosso = next((x for x in j["running"] if x["name"].lower() == PRESET.lower()), None)
+        except (StopIteration, ValueError, KeyError, TypeError, AttributeError):
+            raise Erro("Não entendi a resposta do Strata.")
+        return "desligado" if not nosso or nosso.get("state") in ("stopped", "stale") else "ligado" if nosso.get("state") == "ready" else "carregando"
+
+    def ver(self):
+        if not self.indo and time.time() - self.lido[0] > 8:
+            try:
+                self.lido = (time.time(), self.estado(), "")
+            except Erro as x:
+                self.lido = (time.time(), "desconhecido", str(x))
+        return {"fase": self.indo or self.lido[1], "erro": self.erro or self.lido[2]}
+
+    def mudar(self, ligar):
+        with self.trava:
+            if self.indo:
+                raise Erro("O modelo já está mudando de estado. Espere terminar.")
+            self.indo, self.erro = "ligando" if ligar else "desligando", ""
+        threading.Thread(target=self._mudar, args=(ligar,), daemon=True).start()
+
+    def no_pool(self, ativo):
+        p = next((x for x in pool("GET", "/admin/providers")["providers"] if LOCAL_URL in x["baseURL"]), None)
+        if not p:
+            raise Erro("Não achei o PC Local cadastrado no pool.")
+        pool("PUT", "/admin/providers/" + p["id"], {"enabled": ativo})
+
+    def _mudar(self, ligar):
+        try:
+            if ligar:
+                if self.estado() != "ligado":
+                    self.strata("--preset", PRESET, "--no-tui", "--yes", espera=600)
+                if self.estado() != "ligado":
+                    raise Erro("O Strata terminou, mas o modelo não ficou pronto.")
+                self.no_pool(True)
+                pool("POST", "/admin/reset", {})
+            else:
+                self.no_pool(False)  # primeiro para de receber pedidos
+                self.strata("--stop", "--preset", PRESET, espera=350)
+                if self.estado() != "desligado":
+                    raise Erro("O Strata não parou o modelo.")
+        except Erro as x:
+            self.erro = str(x)
+        except Exception as x:
+            print("local:", repr(x), flush=True)
+            self.erro = f"Falhou ao falar com o pool: {x}"
+        finally:
+            self.lido, self.indo = (0, "desconhecido", ""), ""
+
+
 class Servidor(ThreadingHTTPServer):
     address_family = socket.AF_UNIX
 
@@ -377,7 +462,7 @@ class Servidor(ThreadingHTTPServer):
             os.umask(antes)
 
 
-def criar(p):
+def criar(p, local):
     class H(BaseHTTPRequestHandler):
         def log_message(self, *a):
             pass
@@ -393,6 +478,8 @@ def criar(p):
         def do_GET(self):
             if self.path == "/api":
                 return self.manda(200, p.ver())
+            if self.path == "/api/local":
+                return self.manda(200, local.ver())
             self.manda(404, {"erro": "Não encontrado."})
 
         def do_POST(self):
@@ -414,6 +501,8 @@ def criar(p):
                     p.ligar()
                 elif self.path == "/api/desligar":
                     p.desligar()
+                elif self.path in ("/api/local/ligar", "/api/local/desligar"):
+                    local.mudar(self.path.endswith("/ligar"))
                 elif self.path == "/api/escolher":
                     p.escolher(b.get("placa"), b.get("modelo"))
                 elif self.path == "/api/ocioso":
@@ -438,6 +527,6 @@ if __name__ == "__main__":
     if painel.e["fase"] == "ligado":
         painel.abre_ponte()  # o serviço reiniciou com a máquina em uso
     threading.Thread(target=painel.vigia, daemon=True).start()
-    srv = criar(painel)
+    srv = criar(painel, Local())
     print(f"atendendo em {SOQUETE}", flush=True)
     srv.serve_forever()

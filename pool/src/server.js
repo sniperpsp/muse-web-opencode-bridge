@@ -174,6 +174,11 @@ export function createServer({ store, pool }) {
       const r = await colab(m, id ? `/api/${id}` : "/api", id ? JSON.stringify(await body(req, 1e4)) : "");
       return json(res, r.code, r.code < 400 ? r.j : { error: { message: r.j.erro } });
     }
+    // IA do próprio PC (Strata): o mesmo serviço liga e desliga.
+    if (rec === "local" && (id ? m === "POST" && /^(ligar|desligar)$/.test(id) : m === "GET") && !act) {
+      const r = await colab(m, id ? `/api/local/${id}` : "/api/local", id ? "{}" : "");
+      return json(res, r.code, r.code < 400 ? r.j : { error: { message: r.j.erro } });
+    }
     if (rec === "log" && m === "GET") return json(res, 200, { log: pool.log });
     if (rec === "reset" && m === "POST") { pool.resetCooldowns(); return json(res, 200, { ok: true }); }
     if (rec === "settings" && m === "PUT") {
