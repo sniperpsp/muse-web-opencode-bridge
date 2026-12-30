@@ -11,6 +11,8 @@ Liga e desliga a máquina do Colab que serve o modelo do provedor "Colab Abliter
 - **Contexto:** a conversa fica no cliente (jcode/OpenCode), que reenvia o histórico a cada pedido. O limite depende do modelo e da placa (100 mil tokens no Qwen4 35B) e vai para o campo `contexto` do pool.
 - **`jcode-colab`:** jcode sem as regras globais nem skills e com 6 ferramentas, para sobrar espaço (o normal gasta ~9 mil tokens só de instruções). Regras dele em `~/.jcode-colab/external/AGENTS.md`.
 
+**Pelo notebook (sem o painel):** cole `notebook_bloco1_qwen4.py` numa célula e `notebook_bloco2.py` em outra. O bloco 1 liga o Qwen4 na porta 8095; o 2 abre https://ia.thinkoutbox.com.br. Sem saldo, o Colab pode encerrar a máquina: a regra dele proíbe usar principalmente por fora da tela do notebook.
+
 Instalar: `uv tool install google-colab-cli --with keyrings.alt`. O token fica em `~/.local/share/python_keyring/` (0600), fora do repositório.
 Serviço: `systemctl --user status colab-painel`. Teste (simulado): `python3 test_painel.py`.
 Limite: o vigia roda neste PC. Com o PC desligado, quem encerra a máquina é a inatividade do próprio Colab.
