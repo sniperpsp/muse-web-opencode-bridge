@@ -198,10 +198,11 @@ export class Pool {
   }
   // Tenta em ordem. Se tudo estiver "descansando", força até 3 tentativas ignorando o descanso (só não força chave recusada).
   // Máquina do Colab desligada e ninguém do grupo obliterado respondeu: pede para ela ligar e explica na resposta (ver acordar em colab/painel.py).
+  // 409 e não 503: no 503 o jcode insiste calado por minutos; no 409 mostra o aviso na hora.
   async route(body, signal, who = {}) {
     const ligados = this.pairs(), colab = this.store.providers.find((p) => p.name === COLAB), pedido = String(body.model || "");
     const pediuColab = !colab?.enabled && (pedido.startsWith(`${COLAB}/`) || (!!colab?.models.includes(pedido) && !ligados.some((x) => x.model === pedido)));
-    const acorda = async () => { const r = await this.acordar?.().catch(() => null); if (r?.auto && r.msg) throw Object.assign(new Error(r.msg), { status: 503, attempts: [] }); };
+    const acorda = async () => { const r = await this.acordar?.().catch(() => null); if (r?.auto && r.msg) throw Object.assign(new Error(r.msg), { status: 409, attempts: [] }); };
     if (pediuColab) await acorda(); // sem isto o pedido cairia nas APIs normais
     const grupo = pedido === "pool-obliterado" || ligados.some((x) => x.p.obliterado && (pedido === x.model || pedido === `${x.p.name}/${x.model}`));
     try { return await this.tentar(body, signal, who); }

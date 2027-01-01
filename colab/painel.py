@@ -31,14 +31,14 @@ PLACAS = {"T4": "T4 · 16 GB, a mais barata (~1,34 crédito/h)", "L4": "L4 · 24
 # Modelos do catálogo do Strata. contexto: {placa: tamanho máximo da conversa em tokens}; placa ausente = não serve nela.
 MODELOS = {
     # Medido na T4: 54 tokens/s, lê 800/s; cabe inteiro na placa.
-    "gsq-rco-iq2_s-abliterated": {"nome": "Qwen4 35B sem censura · 54 tokens/s, usa ferramentas · baixa 36 GB (testado)", "familia": "qwen4-35b-a3b", "extra": "--set ple-io=mmap",
+    "gsq-rco-iq2_s-abliterated": {"nome": "Qwen4 35B sem censura · 54 tokens/s, usa ferramentas · baixa 36 GB, liga em ~12 min (testado)", "familia": "qwen4-35b-a3b", "extra": "--set ple-io=mmap",
                                   "contexto": {"T4": 102400, "L4": 102400, "A100": 102400}},
-    # Os próximos cabem na T4 pelas contas do Strata, mas ainda não foram medidos nela.
+    # Os próximos cabem na T4 pelas contas do Strata. Medido nela só o sq-10 (01/01/2027): lê 500 tokens/s, ferramentas 4 de 4.
     "ad-uncensored-iq2_xxs": {"nome": "Qwen4 35B sem censura, mais compacto · baixa 24 GB", "familia": "qwen4-35b-a3b", "extra": "--set ple-io=mmap",
                               "contexto": {"T4": 102400, "L4": 102400, "A100": 102400}},
     "ukisai-gsq-rco-iq2_s": {"nome": "Qwen4 35B Swift, versão da UkisAI · baixa 36 GB", "familia": "qwen4-35b-a3b", "extra": "--set ple-io=mmap",
                              "contexto": {"T4": 102400, "L4": 102400, "A100": 102400}},
-    "sq-10": {"nome": "Inkling 2 Mini · o menor, liga mais rápido · baixa 12 GB", "familia": "inkling-2-mini", "extra": "",
+    "sq-10": {"nome": "Inkling 2 Mini · 24 a 39 tokens/s, usa ferramentas · baixa 12 GB, liga em ~6 min (testado)", "familia": "inkling-2-mini", "extra": "",
               "contexto": {"T4": 65536, "L4": 65536, "A100": 65536}},
     "gsq-rco-iq3_s": {"nome": "Inkling 2 Mini, mais qualidade · baixa 13 GB", "familia": "inkling-2-mini", "extra": "",
                       "contexto": {"T4": 65536, "L4": 65536, "A100": 65536}},

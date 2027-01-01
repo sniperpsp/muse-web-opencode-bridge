@@ -248,7 +248,7 @@ test("Colab desligado: pedido obliterado acorda a máquina; API normal e provedo
   const { store, pool } = mk([prov("normal", ok), colab, prov("velho", ruim, obl)]);
   let n = 0, resp = { auto: true, msg: "ligando" }; pool.acordar = async () => { n++; return resp; };
   const pede = (model) => pool.route({ model, messages: [] });
-  for (const m of ["pool-obliterado", "Colab Abliterado/q", "q", "velho/m1"]) await assert.rejects(pede(m), (e) => e.status === 503 && e.message === "ligando");
+  for (const m of ["pool-obliterado", "Colab Abliterado/q", "q", "velho/m1"]) await assert.rejects(pede(m), (e) => e.status === 409 && e.message === "ligando");
   assert.equal(n, 4); assert.equal(ok.calls, 0);
   assert.ok((await pede("pool-auto")).json); assert.equal(n, 4);
   resp = { auto: false }; await assert.rejects(pede("pool-obliterado"), (e) => !e.status);   // desativado: erro de sempre
