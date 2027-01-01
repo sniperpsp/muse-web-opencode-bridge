@@ -137,3 +137,10 @@ tr:last-child td { border-bottom:0; } tbody tr:hover td { background:#ffffff05; 
 .etapas .atual { color:var(--tx); } .etapas .atual b { font-weight:600; } .etapas .atual .bola { background:var(--acc); color:#1b120c; border-color:transparent; animation:pulsa 1.4s ease-in-out infinite; }
 @keyframes pulsa { 50% { opacity:.45; } } @media (prefers-reduced-motion:reduce) { .etapas .bola { animation:none !important; } }
 .cols > .card { min-width:0; } .cols label select { width:100%; } .cols .kv button { white-space:nowrap; } .cols .kv span { min-width:0; overflow-wrap:anywhere; }
+/* página Vídeos */
+.content > div { min-width:0; } .content { min-width:0; } .cenas { max-width:100%; display:flex; gap:8px; overflow-x:auto; padding-bottom:6px; margin-bottom:10px; } .cenas img { height:190px; min-width:60px; border-radius:10px; background:var(--card2); flex:none; }
+.filme { display:block; width:100%; max-width:300px; aspect-ratio:9/16; background:#000; border-radius:12px; margin:10px 0; }
+.previa { max-height:150px; max-width:100%; border-radius:10px; margin-bottom:12px; } .previa[hidden] { display:none; }
+details { margin-bottom:10px; } summary { cursor:pointer; } textarea { width:100%; } .bad { color:var(--bad); } .acc { color:var(--acc); }
+.foto { padding:0; border:2px solid transparent; border-radius:12px; background:none; flex:none; } .foto.on { border-color:var(--acc); } .foto img { display:block; }
+.grande img { max-width:100%; max-height:520px; border-radius:12px; display:block; margin-bottom:8px; } label[hidden] { display:none; }

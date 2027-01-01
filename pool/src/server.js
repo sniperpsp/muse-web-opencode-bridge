@@ -9,7 +9,7 @@ import { toOpenAI, fromOpenAI, StreamAnthropic, estimar, erroAnthropic } from ".
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STATIC = { "/": ["index.html", "text/html; charset=utf-8"], "/app.js": ["app.js", "text/javascript; charset=utf-8"], "/style.css": ["style.css", "text/css; charset=utf-8"] };
-const CSP = "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'";
+const CSP = "default-src 'self'; img-src 'self' data: blob:; media-src blob:; frame-ancestors 'none'";
 
 const same = (a, b) => { const x = Buffer.from(a), y = Buffer.from(b); return x.length === y.length && crypto.timingSafeEqual(x, y); };
 const mask = (k) => (k.length > 10 ? `${k.slice(0, 3)}…${k.slice(-4)}` : "•••");
@@ -134,13 +134,18 @@ export function createServer({ store, pool }) {
   }
 
   // Página Colab: repassa ao serviço da máquina (colab/painel.py), que o contêiner alcança por um soquete de arquivo.
-  const colab = (method, rota, corpo) => new Promise((ok, no) => {
+  const VIDEO = { sock: process.env.VIDEO_SOCK || "/colab/video.sock", nome: "de vídeos", servico: "video-painel" };
+  const colab = (method, rota, corpo, { sock = process.env.COLAB_SOCK || "/colab/painel.sock", nome = "do Colab", servico = "colab-painel", res } = {}) => new Promise((ok, no) => {
     const fora = (m) => no(Object.assign(new Error(m), { status: 503 }));
-    const rq = http.request({ socketPath: process.env.COLAB_SOCK || "/colab/painel.sock", path: rota, method, headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(corpo) } }, (r) => {
-      const c = []; r.on("data", (d) => c.push(d)); r.on("error", () => fora("O serviço do Colab caiu no meio da resposta."));
-      r.on("end", () => { try { ok({ code: r.statusCode, j: JSON.parse(Buffer.concat(c)) }); } catch { fora("Resposta inválida do serviço do Colab."); } });
+    const rq = http.request({ socketPath: sock, path: rota, method, headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(corpo) } }, (r) => {
+      if (res && r.statusCode === 200) { // arquivo: passa direto, sem juntar na memória
+        res.writeHead(200, { "Content-Type": r.headers["content-type"], "Content-Length": r.headers["content-length"], "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" });
+        r.on("error", () => res.destroy()); res.on("close", ok); r.pipe(res); return;
+      }
+      const c = []; r.on("data", (d) => c.push(d)); r.on("error", () => fora(`O serviço ${nome} caiu no meio da resposta.`));
+      r.on("end", () => { try { ok({ code: r.statusCode, j: JSON.parse(Buffer.concat(c)) }); } catch { fora(`Resposta inválida do serviço ${nome}.`); } });
     });
-    rq.on("error", () => fora("O serviço do Colab não está rodando. No WSL: systemctl --user restart colab-painel"));
+    rq.on("error", () => fora(`O serviço ${nome} não está rodando. No WSL: systemctl --user restart ${servico}`));
     rq.setTimeout(120000, () => rq.destroy(new Error("tempo")));
     rq.end(corpo);
   });
@@ -175,6 +180,15 @@ export function createServer({ store, pool }) {
     if (rec === "colab" && (id ? m === "POST" && /^(entrar|codigo|sair|ligar|desligar|ocioso|escolher|auto)$/.test(id) : m === "GET") && !act) {
       const r = await colab(m, id ? `/api/${id}` : "/api", id ? JSON.stringify(await body(req, 1e4)) : "");
       return json(res, r.code, r.code < 400 ? r.j : { error: { message: r.j.erro } });
+    }
+    // Página Vídeos (video/estudio.py): foto -> storyboard no Codex -> vídeo no Muse.
+    if (rec === "video" && (id ? m === "POST" && /^(criar|refazer|mudar|video|frase)$/.test(id) : m === "GET") && !act) {
+      const r = await colab(m, id ? `/api/${id}` : "/api", id ? JSON.stringify(await body(req, 21e6)) : "", VIDEO);
+      return json(res, r.code, r.code < 400 ? r.j : { error: { message: r.j.erro } });
+    }
+    if (rec === "video" && m === "GET" && /^[\w-]{1,40}$/.test(id) && /^[\w.-]{1,40}$/.test(act || "")) {
+      const r = await colab("GET", `/arquivo/${id}/${act}`, "", { ...VIDEO, res });
+      return r?.code ? json(res, r.code, { error: { message: r.j.erro } }) : undefined;
     }
     // IA do próprio PC (Strata): o mesmo serviço liga e desliga.
     if (rec === "local" && (id ? m === "POST" && /^(ligar|desligar)$/.test(id) : m === "GET") && !act) {

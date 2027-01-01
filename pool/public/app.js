@@ -109,6 +109,7 @@ const VIEWS = {
   inicio: ["home", "Visão geral", "Saúde e consumo"],
   provedores: ["server", "Provedores", "Cadastro e ordem"],
   colab: ["power", "Colab", "Ligar, desligar e créditos"],
+  videos: ["play", "Vídeos", "Foto vira Reels"],
   chamadas: ["list", "Chamadas", "Últimas 200"],
   conectar: ["plug", "Conectar", "OpenCode e outros"],
 };
@@ -381,6 +382,90 @@ function paginaColab() {
             : acao("Entrar com o Google", "entrar", true))));
 }
 
+// ---- vídeos: foto do produto -> storyboard (Codex) -> vídeo (Muse) ----
+let videos = null, videosErro = "", videosVisto = "", formVideo = null;
+const midias = {}; // caminho -> elemento: reaproveitado a cada desenho, para o vídeo não parar de tocar
+function midia(tag, caminho, versao, props = {}) {
+  const k = `${caminho}?${versao}`;
+  if (!midias[k]) {
+    const el = (midias[k] = h(tag, props));
+    fetch(`/admin/video/${caminho}`, { headers: { Authorization: `Bearer ${key}` } }).then((r) => (r.ok ? r.blob() : Promise.reject())).then((b) => { el.src = URL.createObjectURL(b); }).catch(() => { delete midias[k]; });
+  }
+  return midias[k];
+}
+async function lerVideos() {
+  try { videos = await api("/admin/video"); videosErro = ""; } catch (e) { videosErro = e.message; }
+  const novo = JSON.stringify([videos?.trabalhos, videosErro, videos?.trabalhos.some((t) => t.desde && ["storyboard", "video"].includes(t.fase)) && Math.floor(videos.agora / 15)]);
+  if (novo !== videosVisto && view() === "videos" && !document.activeElement?.matches(".frase")) { videosVisto = novo; render(); }
+}
+async function mandaVideo(rota, corpo) {
+  let erro = ""; try { await api(`/admin/video/${rota}`, "POST", corpo); } catch (e) { erro = e.message; }
+  document.activeElement?.blur(); videosVisto = ""; await lerVideos();
+  if (erro) { videosErro = erro; render(); }
+  return !erro;
+}
+function novoVideo() {
+  const foto = h("input", { type: "file", accept: "image/jpeg,image/png,image/webp" }), previa = h("img", { class: "previa", alt: "Foto escolhida", hidden: true });
+  foto.addEventListener("change", () => { const f = foto.files[0]; previa.hidden = !f; if (f) previa.src = URL.createObjectURL(f); });
+  const ops = (o) => Object.entries(o).map(([v, t]) => h("option", { value: v }, t));
+  const estilo = h("select", { style: "max-width:100%" }, h("optgroup", { label: "Vídeo" }, ops(videos.estilos)), h("optgroup", { label: "Só imagem" }, ops(videos.imagens)));
+  const formato = h("select", { style: "max-width:100%" }, videos.formatos.map((f) => h("option", { value: f }, { "4:5": "4:5 (feed do Instagram)", "1:1": "1:1 (quadrado)", "9:16": "9:16 (Stories)", "16:9": "16:9 (deitado)" }[f])));
+  const campoFormato = h("label", { style: "margin-bottom:12px", hidden: true }, h("span", { class: "mut", style: "display:block;margin-bottom:4px" }, "Formato da imagem"), formato);
+  estilo.addEventListener("change", () => { const img = estilo.value in videos.imagens; campoFormato.hidden = !img; botao.textContent = img ? "Criar imagens" : "Criar storyboard"; });
+  const pedido = h("textarea", { rows: 3, maxLength: 600, placeholder: "Opcional. Ex.: clima de praia, público jovem, cores claras" });
+  const campo = (t, el) => h("label", { style: "display:block;margin-bottom:12px" }, h("span", { class: "mut", style: "display:block;margin-bottom:4px" }, t), el);
+  const botao = h("button", { class: "pri", onclick: async () => {
+    const f = foto.files[0]; if (!f) { videosErro = "Escolha a foto ou o print."; return render(); }
+    botao.disabled = true;
+    const dados = await new Promise((ok) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => ok(""); r.readAsDataURL(f); });
+    if (await mandaVideo("criar", { foto: dados, estilo: estilo.value, formato: formato.value, pedido: pedido.value })) { formVideo = null; render(); }
+    botao.disabled = false;
+  } }, "Criar storyboard");
+  return h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("plus"), "Novo"), campo("Foto do produto, do lugar ou print do sistema (JPG, PNG ou WebP, até 15 MB)", foto), previa, campo("Estilo", estilo), campoFormato, campo("O que você quer", pedido), botao,
+    h("p", { class: "faint", style: "font-size:12px;margin-top:10px" }, "O storyboard e as imagens usam o limite do seu plano do Codex. O vídeo sai pelo Muse, na sua conta."));
+}
+let imagemAberta = {}; // trabalho -> número da imagem escolhida
+function cartaoVideo(t) {
+  if (t.so_imagem) return cartaoImagem(t);
+  const indo = ["storyboard", "video", "frase"].includes(t.fase), min = Math.max(0, Math.floor((videos.agora - t.desde) / 60)), ocupado = videos.trabalhos.some((x) => ["storyboard", "video", "frase"].includes(x.fase));
+  const fase = { storyboard: `Codex criando as cenas… há ${min} min (leva de 3 a 5)`, storyboard_pronto: "Storyboard pronto. Confira as cenas antes de gerar o vídeo.", video: `Muse gerando o vídeo… há ${min} min (leva de 1 a 6)`, frase: "Colocando a frase…", pronto: "Pronto", erro: t.erro }[t.fase];
+  const acao = (txt, rota, pri, corpo) => { const b = h("button", { class: pri ? "pri" : "", onclick: () => { b.disabled = true; mandaVideo(rota, { id: t.id, ...corpo?.() }); } }, txt); b.disabled = ocupado; return b; };
+  const frase = h("input", { class: "frase", value: t.frase, maxLength: 88, placeholder: "Frase no final (vazio = sem frase)" });
+  const tem = t.quadros.length > 0, v = t.desde;
+  return h("div", { class: "card", style: "margin-top:14px" },
+    h("div", { class: "row" }, h("b", { class: "grow" }, t.titulo || videos.estilos[t.estilo]), h("span", { class: "mut", style: "font-size:12px" }, new Date(t.criado * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }))),
+    h("p", { class: t.fase === "erro" ? "bad" : indo ? "acc" : "mut", role: "status", style: "margin:4px 0 10px" }, fase),
+    h("div", { class: "cenas" }, midia("img", `${t.id}/produto.jpg`, "", { alt: "Foto do produto" }),
+      tem ? [...t.quadros, { cena: "Quadro final" }].map((q, i) => midia("img", `${t.id}/quadro-${i + 1}.png`, t.versao, { alt: q.cena, title: q.cena })) : null),
+    tem ? h("details", {}, h("summary", { class: "mut" }, "Ver o roteiro"), h("ol", {}, t.quadros.map((q) => h("li", {}, q.cena, " ", h("span", { class: "mut" }, q.movimento))))) : null,
+    t.tem_video && t.fase !== "frase" ? [midia("video", `${t.id}/video.mp4`, v, { controls: true, playsInline: true, class: "filme" }),
+      h("div", { class: "row", style: "margin-bottom:10px" }, h("div", { class: "grow" }, frase), acao("Trocar a frase", "frase", false, () => ({ frase: frase.value })))] : null,
+    h("div", { class: "row" },
+      t.tem_video && t.fase !== "frase" ? h("button", { class: "pri", onclick: () => { const el = midia("video", `${t.id}/video.mp4`, v); if (el.src) h("a", { href: el.src, download: `video-${t.id}.mp4` }).click(); } }, "Baixar vídeo") : null,
+      tem ? acao(t.tem_video ? "Gerar outro vídeo" : "Gerar vídeo", "video", !t.tem_video) : null,
+      acao("Refazer as cenas", "refazer")));
+}
+function cartaoImagem(t) {
+  const indo = t.fase === "storyboard", ocupado = videos.trabalhos.some((x) => ["storyboard", "video", "frase"].includes(x.fase)), n = Math.min(imagemAberta[t.id] || t.quadros.length, t.quadros.length);
+  const fase = indo ? `Codex criando as imagens… há ${Math.max(0, Math.floor((videos.agora - t.desde) / 60))} min (cerca de 1 min por imagem)` : t.fase === "erro" ? t.erro : "Clique numa imagem para ver grande, baixar ou mudar uma parte.";
+  const foto = (i) => midia("img", `${t.id}/quadro-${i}.png`, t.versao, { alt: t.quadros[i - 1].cena, title: t.quadros[i - 1].cena });
+  const muda = h("input", { class: "frase", maxLength: 600, placeholder: "Ex.: troque só o fundo por uma parede azul" });
+  const acao = (txt, rota, corpo) => { const b = h("button", { onclick: () => { b.disabled = true; delete imagemAberta[t.id]; mandaVideo(rota, { id: t.id, ...corpo?.() }); } }, txt); b.disabled = ocupado; return b; };
+  return h("div", { class: "card", style: "margin-top:14px" },
+    h("div", { class: "row" }, h("b", { class: "grow" }, t.titulo || videos.imagens[t.estilo]), h("span", { class: "mut", style: "font-size:12px" }, new Date(t.criado * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }))),
+    h("p", { class: t.fase === "erro" ? "bad" : indo ? "acc" : "mut", role: "status", style: "margin:4px 0 10px" }, fase),
+    h("div", { class: "cenas" }, midia("img", `${t.id}/produto.jpg`, "", { alt: "Foto enviada" }),
+      t.quadros.map((_, i) => h("button", { class: "foto" + (i + 1 === n ? " on" : ""), "ariaPressed": String(i + 1 === n), onclick: () => { imagemAberta[t.id] = i + 1; render(); } }, foto(i + 1)))),
+    n ? [h("div", { class: "grande" }, midia("img", `${t.id}/quadro-${n}.png`, `${t.versao}g`, { alt: t.quadros[n - 1].cena })), h("p", { class: "mut", style: "font-size:13px;margin-bottom:10px" }, t.quadros[n - 1].cena),
+      h("div", { class: "row", style: "margin-bottom:10px" }, h("div", { class: "grow" }, muda), acao("Mudar só isso", "mudar", () => ({ n, pedido: muda.value })))] : null,
+    h("div", { class: "row" }, n ? h("button", { class: "pri", onclick: () => { const el = foto(n); if (el.src) h("a", { href: el.src, download: `imagem-${t.id}-${n}.png` }).click(); } }, "Baixar imagem") : null, acao("Refazer tudo", "refazer")));
+}
+function paginaVideos() {
+  const topo = page("Vídeos", "Vídeos e imagens", "Mande a foto ou o print. O Codex cria as cenas ou as imagens. Para vídeo, você confere as cenas e o Muse anima."), erro = h("div", { class: "msg bad", role: "alert" }, videosErro);
+  if (!videos) return h("div", {}, topo, videosErro ? erro : h("p", { class: "mut" }, "Carregando…"));
+  return h("div", {}, topo, erro, (formVideo ||= novoVideo()), videos.trabalhos.map(cartaoVideo));
+}
+
 // ---- usar em outras plataformas ----
 function conectar() {
   const base = `${location.origin}/v1`, ids = ["pool-auto", "pool-visao", "pool-obliterado"], vis = new Set(["pool-visao"]), names = { "pool-auto": "POOL Auto (fallback entre as APIs)", "pool-visao": "POOL Visão (só modelos que leem imagem)", "pool-obliterado": "POOL Obliterado (só APIs obliteradas)" };
@@ -415,12 +500,13 @@ function conectar() {
 function render() {
   document.querySelectorAll(".modal").forEach((m) => m.remove());
   if (!key) return $app.replaceChildren(login());
-  const pages = { inicio, provedores, colab: paginaColab, chamadas, conectar };
+  const pages = { inicio, provedores, colab: paginaColab, videos: paginaVideos, chamadas, conectar };
   $app.replaceChildren(h("div", { class: "shell" }, sidebar(), h("main", { class: "content" }, pages[view()]())));
 }
 
-window.addEventListener("hashchange", () => { render(); if (view() === "colab") lerColab(); });
+window.addEventListener("hashchange", () => { render(); if (view() === "colab") lerColab(); if (view() === "videos") lerVideos(); });
+setInterval(() => { if (key && view() === "videos" && !document.hidden) lerVideos(); }, 4000);
 setInterval(() => { if (key && view() === "colab" && !document.hidden) lerColab(); }, 4000);
-setInterval(() => { if (key && view() !== "colab" && ["ligando", "desligando", "carregando"].includes(local?.fase) && !document.querySelector(".modal")) load().catch(() => {}); }, 4000);
+setInterval(() => { if (key && view() !== "colab" && view() !== "videos" && ["ligando", "desligando", "carregando"].includes(local?.fase) && !document.querySelector(".modal")) load().catch(() => {}); }, 4000);
 if (key) load().catch(() => render()); else render();
-setInterval(() => { if (key && view() !== "colab" && !document.querySelector(".modal") && !document.activeElement?.matches("select, input")) load().catch(() => {}); }, 15000);
+setInterval(() => { if (key && view() !== "colab" && view() !== "videos" && !document.querySelector(".modal") && !document.activeElement?.matches("select, input")) load().catch(() => {}); }, 15000);

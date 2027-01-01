@@ -677,7 +677,7 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
     if (process.env.MUSE_SEND_SELECTOR) {
       await museBrowserOperation(() => curPage().locator(process.env.MUSE_SEND_SELECTOR).last().click(), signal, "Enviar a mensagem ao Muse");
     } else {
-      const sent = await museBrowserOperation(async () => {
+      const clickSend = () => museBrowserOperation(async () => {
         const send = curPage().getByRole("button", { name: /enviar|send|mandar|submit/i }).last();
         if (await send.count() && await send.isVisible() && await send.isEnabled()) {
           await send.click();
@@ -691,6 +691,14 @@ async function submitText(prompt, files, requestHash, signal, attempt = 0) {
         }
         return false;
       }, signal, "Enviar a mensagem ao Muse");
+      // Com anexos, o botão fica desabilitado até o site terminar de receber os arquivos.
+      const giveUpAt = Date.now() + (files.length ? 90000 : 3000);
+      let sent = await clickSend();
+      while (!sent && Date.now() < giveUpAt) {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        signal.throwIfAborted();
+        sent = await clickSend();
+      }
       if (!sent) {
         conversation.pendingSubmission = undefined;
         await saveConversations();
