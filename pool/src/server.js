@@ -182,7 +182,7 @@ export function createServer({ store, pool }) {
       return json(res, r.code, r.code < 400 ? r.j : { error: { message: r.j.erro } });
     }
     // Página Vídeos (video/estudio.py): foto -> storyboard no Codex -> vídeo no Muse.
-    if (rec === "video" && (id ? m === "POST" && /^(criar|refazer|mudar|video|frase)$/.test(id) : m === "GET") && !act) {
+    if (rec === "video" && (id ? m === "POST" && /^(criar|refazer|mudar|video|frase|licao)$/.test(id) : m === "GET") && !act) {
       const r = await colab(m, id ? `/api/${id}` : "/api", id ? JSON.stringify(await body(req, 21e6)) : "", VIDEO);
       return json(res, r.code, r.code < 400 ? r.j : { error: { message: r.j.erro } });
     }

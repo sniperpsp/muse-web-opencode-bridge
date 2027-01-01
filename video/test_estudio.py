@@ -22,8 +22,8 @@ nomes = re.findall(r"quadro-\d\.png", re.search(r"para esta pasta como (.*)", pe
 for n in nomes: subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=90x160", "-frames:v", "1", n], check=True)
 if "Edite a imagem" in pedido: sys.exit()
 telas = re.search(r"exatamente (\d) item", pedido)
-assert sys.argv.count("-i") == (int(telas[1]) if telas else 1)
-json.dump({"abertura": "Chega de correria, agora tudo fica num lugar só.", "telas": [{"fala": f"Aqui você vê a tela {i}.", "x": 0.2, "y": 9 if i else 0.8} for i in range(int(telas[1]) if telas else 0)], "titulo": "T", "frase": "Calce: 100% o 'seu' \u2728 e vá", "quadros": [{"cena": f"c{i}", "movimento": "m"} for i in range(int((re.search(r"com (\d) ite", pedido) or [0, 3])[1]))]}, open("storyboard.json", "w"))
+assert sys.argv.count("-i") == (int(telas[1]) if telas else 0 if "crie do zero" in pedido else 1)
+json.dump({"abertura": "Chega de correria, agora tudo fica num lugar só.", "telas": [{"fala": f"Aqui você vê a tela {i}.", "x": 0.2, "y": 9 if i else 0.8, "w": 0.3, "h": 0.3, "titulo": "Tela"} for i in range(int(telas[1]) if telas else 0)], "titulo": "T", "frase": "Calce: 100% o 'seu' \u2728 e vá", "quadros": [{"cena": f"c{i}", "movimento": "m"} for i in range(int((re.search(r"com (\d) ite", pedido) or [0, 3])[1]))]}, open("storyboard.json", "w"))
 """
 MUSE = """import subprocess, sys
 assert sys.argv.count("--ref") == (4 if "produto exato" in sys.argv[2] else 3) and len(sys.argv[2]) <= 4000
@@ -106,6 +106,18 @@ pede("POST", "/api/frase", {"id": n, "narracao": ["Oi {gente}.", "", "Só a dois
 os.environ["FALSA"] = estudio.ENV["FALSA"] = "x"; pede("POST", "/api/frase", {"id": n, "voz": "varejo"}); j = espera(n); assert j["fase"] == "pronto" and "sem voz" in j["aviso"], j
 assert set(estudio.EXPLICA) == {*estudio.ESTILOS, *estudio.IMAGENS}
 # só imagem: quantidade certa, mudança vira mais uma e a original fica, e não vira vídeo
+# Aprendizado: entra no pedido seguinte e pode ser apagado
+assert pede("POST", "/api/licao", {"texto": " "})[0] == 400
+assert pede("POST", "/api/licao", {"texto": "câmera mais parada"})[1]["licoes"] == ["câmera mais parada"]
+_, r = pede("POST", "/api/criar", {"estilo": "img_cuidado", "fotos": [], "formato": "1:1"}); espera(r["id"]); assert "câmera mais parada" in (T / "pedido.txt").read_text()
+assert pede("POST", "/api/refazer", {"id": r["id"]})[0] == 200; espera(r["id"])  # sem foto também refaz
+assert pede("POST", "/api/licao", {"texto": "câmera mais parada", "apagar": True})[1]["licoes"] == []
+# Cuidado: a foto é opcional, e o Muse recebe só as cenas
+for est, mais in (("cuidado", {}), ("cuidado", {"fotos": [foto]}), ("img_cuidado", {"fotos": [], "formato": "4:5"})):
+    cod, r = pede("POST", "/api/criar", {"estilo": est, "fotos": [], **mais}); assert cod == 200, r
+    j = espera(r["id"]); assert j["fase"] in ("storyboard_pronto", "imagens_prontas") and j["fotos"] == len(mais.get("fotos", [])), j
+    if est == "cuidado" and not mais:
+        assert pede("POST", "/api/video", {"id": r["id"]})[0] == 200; j = espera(r["id"]); assert j["fase"] == "pronto", j
 assert pede("POST", "/api/criar", {"estilo": "img_angulos", "foto": foto})[0] == 400  # falta o formato
 _, r = pede("POST", "/api/criar", {"estilo": "img_angulos", "foto": foto, "formato": "1:1"}); i2 = r["id"]; j = espera(i2)
 assert j["fase"] == "imagens_prontas" and len(j["quadros"]) == 4, j

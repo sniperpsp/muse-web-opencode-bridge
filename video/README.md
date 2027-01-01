@@ -7,6 +7,12 @@ Fotos ou prints → cenas e roteiro (Codex) → clipe de 10 s (Muse) → telas c
 3. **Criar cenas e roteiro** (3 a 5 min, limite do plano do ChatGPT): 3 cenas, quadro final e a narração, que dá para editar antes de gerar.
 4. **Gerar vídeo** (2 a 8 min): o Muse anima as cenas, a voz sai da Modal (`/mnt/e/skills/voz-thinkout`) e o ffmpeg monta. **Montar de novo** troca textos, voz ou música sem gerar outro clipe; a voz só é refeita se o texto ou a voz mudou.
 
+**Prints (`tela.py`):** a tela inteira em cima e, embaixo, o bloco de que a fala trata, recortado e grande. O Codex marca o bloco (`x, y, w, h`) e `encaixa` leva as bordas para o espaço vazio mais perto, para não cortar texto. Dar zoom no print deitado deixava tudo ilegível em 9:16.
+
+**Aprendizados:** o que o dono escreve em "O que melhorar nos próximos" fica em `~/videos-pool/licoes.json` e entra em todo pedido ao Codex.
+
+**Modal no lugar do Muse (testado em 01/01/2027):** Wan 2.2 no modo rápido (4 passos), com as mesmas cenas, duplicou rostos e mãos. O Muse ficou melhor.
+
 A voz da Rafa é só para vídeo da ThinkOut. Se a voz falhar, o vídeo sai sem ela e a tela avisa. `trilha.mp3` é a base dos Reels, gerada por código.
 
 O Gerencial tem a mesma lista em Marketing > Vídeos e imagens com IA. Estilo novo entra aqui e lá: `infra/video-agent/ferramentas/material.py`, `apps/web/src/lib/materiais.ts` e `apps/web/public/materiais/`.

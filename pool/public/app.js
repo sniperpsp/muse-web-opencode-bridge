@@ -420,7 +420,7 @@ function novoVideo() {
   let fotos = [], escolhido = "apresentacao_sistema";
   const entrada = h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp" }), lista = h("div", { class: "cenas" });
   const conta = h("b");
-  const mostra = () => { conta.textContent = fotos.length ? `${fotos.length} de ${videos.max_fotos} imagens.${fotos.length < videos.max_fotos ? " Pode juntar mais." : ""}` : "Nenhuma imagem ainda."; lista.replaceChildren(...fotos.map((d, i) => h("figure", { class: "envio" }, h("img", { src: d, alt: `Imagem ${i + 1}` }), h("figcaption", {}, h("span", { class: "grow" }, `${i + 1}`),
+  const mostra = () => { conta.textContent = fotos.length ? `${fotos.length} de ${videos.max_fotos} imagens.${fotos.length < videos.max_fotos ? " Pode juntar mais." : ""}` : (videos.sem_foto.includes(escolhido) ? "Neste estilo a foto é opcional." : "Nenhuma imagem ainda."); lista.replaceChildren(...fotos.map((d, i) => h("figure", { class: "envio" }, h("img", { src: d, alt: `Imagem ${i + 1}` }), h("figcaption", {}, h("span", { class: "grow" }, `${i + 1}`),
     i ? h("button", { title: "Trazer para antes", ariaLabel: `Trazer a imagem ${i + 1} para antes`, onclick: () => { [fotos[i - 1], fotos[i]] = [fotos[i], fotos[i - 1]]; mostra(); } }, "←") : null,
     h("button", { title: "Tirar", ariaLabel: `Tirar a imagem ${i + 1}`, onclick: () => { fotos.splice(i, 1); mostra(); } }, "×"))))); };
   const aviso = h("p", { class: "bad", role: "alert" });
@@ -447,12 +447,12 @@ function novoVideo() {
     escolhido = id; const img = id in videos.imagens;
     for (const [k, c] of Object.entries(cartoes)) { c.classList.toggle("on", k === id); c.ariaPressed = String(k === id); }
     nomeEscolhido.textContent = videos.estilos[id] || videos.imagens[id]; oque.textContent = videos.explica[id];
-    campoFormato.hidden = !img; campoVoz.hidden = campoMusica.hidden = img; botao.textContent = img ? "Criar imagens" : "Criar cenas e roteiro";
+    campoFormato.hidden = !img; campoVoz.hidden = campoMusica.hidden = img; botao.textContent = img ? "Criar imagens" : "Criar cenas e roteiro"; mostra();
   };
   const grade = (o) => h("div", { class: "estilos" }, Object.entries(o).map(([id, nome]) => (cartoes[id] = h("button", { class: "estilo", onclick: () => { escolhe(id); form.scrollIntoView({ behavior: "smooth", block: "nearest" }); } },
     h("img", { src: `/exemplos/${id}.jpg`, alt: "", loading: "lazy" }), h("b", {}, nome), h("span", { class: "mut" }, videos.explica[id])))));
   const botao = h("button", { class: "pri", onclick: async () => {
-    if (!fotos.length) { aviso.textContent = "Escolha ao menos uma foto ou print."; return; }
+    if (!fotos.length && !videos.sem_foto.includes(escolhido)) { aviso.textContent = "Escolha ao menos uma foto ou print."; return; }
     botao.disabled = true;
     if (await mandaVideo("criar", { fotos, estilo: escolhido, formato: formato.value, pedido: pedido.value, voz: voz.value, musica: musica.checked })) { formVideo = null; render(); }
     botao.disabled = false;
@@ -461,7 +461,7 @@ function novoVideo() {
     h("p", { class: "mut", style: "margin-bottom:4px" }, `Fotos do produto ou prints do sistema, na ordem em que devem aparecer (até ${videos.max_fotos})`), area, lista, aviso, campoVideo("O que você quer", pedido), campoVoz, campoMusica, campoFormato, botao,
     h("p", { class: "faint", style: "font-size:12px;margin-top:10px" }, "Use prints com dados de exemplo, sem nome ou telefone de cliente. As cenas usam o limite do seu plano do Codex, o clipe sai pelo Muse e a narração usa o crédito da Modal."));
   const tudo = h("div", {}, h("div", { class: "card", style: "margin-bottom:14px" }, h("h2", { style: "margin-top:0" }, "1. Escolha o estilo"), h("h3", {}, "Vídeo"), grade(videos.estilos), h("h3", {}, "Só imagem"), grade(videos.imagens)), form);
-  escolhe(escolhido); mostra();
+  escolhe(escolhido);
   if (coladas.length) junta(coladas.splice(0));
   return tudo;
 }
@@ -472,9 +472,9 @@ function cartaoVideo(t) {
   const fase = { storyboard: `Codex criando as cenas… há ${min} min (leva de 3 a 5)`, storyboard_pronto: "Cenas prontas. Confira as imagens e o texto da narração antes de gerar o vídeo.", video: `Muse gerando o vídeo… há ${min} min (leva de 1 a 6)`, frase: "Montando: narração, legenda, telas e música… (1 a 3 min)", pronto: "Pronto", erro: t.erro }[t.fase];
   const acao = (txt, rota, pri, corpo) => { const b = h("button", { class: pri ? "pri" : "", onclick: () => { b.disabled = true; mandaVideo(rota, { id: t.id, ...corpo?.() }); } }, txt); b.disabled = ocupado; return b; };
   const frase = h("input", { class: "frase", value: t.frase, maxLength: 88, placeholder: "Frase no final (vazio = sem frase)" });
-  const tem = t.quadros.length > 0, v = t.desde, prints = t.telas?.length || 0, fotos = Array.from({ length: t.fotos || 1 }, (_, i) => `produto${i ? `-${i + 1}` : ""}.jpg`);
+  const tem = t.quadros.length > 0, v = t.desde, prints = t.telas?.length || 0, fotos = Array.from({ length: t.fotos ?? 1 }, (_, i) => `produto${i ? `-${i + 1}` : ""}.jpg`);
   const partes = t.narracao?.length ? t.narracao : Array(prints + 2).fill(""), voz = seletorVoz(t.voz || ""), [musica, campoMusica] = caixa("Música de fundo", t.musica !== false);
-  const falas = partes.map((x) => h("textarea", { class: "frase", rows: 2, maxLength: 220, value: x }));
+  const falas = partes.map((x) => h("textarea", { class: "frase", rows: 2, maxLength: 260, value: x }));
   const textos = () => ({ frase: frase.value, narracao: falas.map((x) => x.value), voz: voz.value, musica: musica.checked });
   const roteiro = tem ? h("details", { open: t.fase === "storyboard_pronto" }, h("summary", { class: "mut" }, "Narração, frase e música"), h("div", { style: "margin-top:10px" },
     falas.map((x, i) => campoVideo(i === 0 ? "Fala das cenas" : i === falas.length - 1 ? "Fala do final" : `Fala do print ${i}`, x)), campoVideo("Frase escrita no final", frase), campoVideo("Voz", voz), campoMusica)) : null;
@@ -502,16 +502,27 @@ function cartaoImagem(t) {
   return h("div", { class: "card", style: "margin-top:14px" },
     h("div", { class: "row" }, h("b", { class: "grow" }, t.titulo || videos.imagens[t.estilo]), h("span", { class: "mut", style: "font-size:12px" }, new Date(t.criado * 1000).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }))),
     h("p", { class: t.fase === "erro" ? "bad" : indo ? "acc" : "mut", role: "status", style: "margin:4px 0 10px" }, fase),
-    h("div", { class: "cenas" }, midia("img", `${t.id}/produto.jpg`, "", { alt: "Foto enviada" }),
+    h("div", { class: "cenas" }, t.fotos === 0 ? null : midia("img", `${t.id}/produto.jpg`, "", { alt: "Foto enviada" }),
       t.quadros.map((_, i) => h("button", { class: "foto" + (i + 1 === n ? " on" : ""), "ariaPressed": String(i + 1 === n), onclick: () => { imagemAberta[t.id] = i + 1; render(); } }, foto(i + 1)))),
     n ? [h("div", { class: "grande" }, midia("img", `${t.id}/quadro-${n}.png`, `${t.versao}g`, { alt: t.quadros[n - 1].cena })), h("p", { class: "mut", style: "font-size:13px;margin-bottom:10px" }, t.quadros[n - 1].cena),
       h("div", { class: "row", style: "margin-bottom:10px" }, h("div", { class: "grow" }, muda), acao("Mudar só isso", "mudar", () => ({ n, pedido: muda.value })))] : null,
     h("div", { class: "row" }, n ? h("button", { class: "pri", onclick: () => { const el = foto(n); if (el.src) h("a", { href: el.src, download: `imagem-${t.id}-${n}.png` }).click(); } }, "Baixar imagem") : null, acao("Refazer tudo", "refazer")));
 }
+// Aprendizados: o que o dono corrigiu entra em todos os próximos pedidos ao Codex.
+function aprendizados() {
+  const novo = h("input", { class: "frase", maxLength: 200, placeholder: "Ex.: mostre o produto logo no primeiro segundo", ariaLabel: "O que melhorar nos próximos" });
+  const guarda = async () => { if (novo.value.trim() && await mandaVideo("licao", { texto: novo.value })) formLicao = null, render(); };
+  novo.addEventListener("keydown", (e) => { if (e.key === "Enter") guarda(); });
+  return h("div", { class: "card", style: "margin-top:14px" }, h("h2", { style: "margin-top:0" }, "O que melhorar nos próximos"),
+    h("p", { class: "mut", style: "margin-bottom:10px" }, "Não gostou de algo? Escreva aqui. O Codex segue isso em todos os próximos vídeos e imagens."),
+    h("div", { class: "row" }, h("div", { class: "grow" }, novo), h("button", { onclick: guarda }, "Guardar")),
+    videos.licoes.length ? h("ul", { style: "margin:10px 0 0;padding-left:18px" }, videos.licoes.map((x) => h("li", { style: "margin-bottom:6px" }, x, " ", h("button", { title: "Apagar", ariaLabel: `Apagar: ${x}`, onclick: async () => { if (await mandaVideo("licao", { texto: x, apagar: true })) formLicao = null, render(); } }, "×")))) : null);
+}
+let formLicao = null;
 function paginaVideos() {
   const topo = page("Vídeos", "Vídeos e imagens", "Escolha o estilo e mande as fotos ou os prints. O Codex cria as cenas e o texto, você confere, o Muse anima e o vídeo sai com narração, legenda e música."), erro = h("div", { class: "msg bad", role: "alert" }, videosErro);
   if (!videos) return h("div", {}, topo, videosErro ? erro : h("p", { class: "mut" }, "Carregando…"));
-  return h("div", {}, topo, erro, (formVideo ||= novoVideo()), videos.trabalhos.map(cartaoVideo));
+  return h("div", {}, topo, erro, (formVideo ||= novoVideo()), (formLicao ||= aprendizados()), videos.trabalhos.map(cartaoVideo));
 }
 
 // ---- usar em outras plataformas ----

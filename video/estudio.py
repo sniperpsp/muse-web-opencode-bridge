@@ -20,6 +20,8 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import tela
+
 AQUI = Path(__file__).resolve().parent
 SOQUETE = Path(os.environ.get("SOQUETE", str(Path.home() / ".config/colab-painel/sock/video.sock")))  # mesma pasta que o pool já enxerga
 PASTA = Path(os.environ.get("PASTA", str(Path.home() / "videos-pool")))
@@ -35,6 +37,7 @@ VOZ = os.environ.get("VOZ_SH", "/mnt/e/skills/voz-thinkout/voz.sh")
 VOZES = {"simpatica": "Simpática", "jovem": "Jovem", "varejo": "Varejo (animada)", "confiante": "Confiante", "rafa": "Rafa (só vídeos da ThinkOut)", "": "Sem narração"}
 TRILHA = AQUI / "trilha.mp3"  # 64 s, a mesma base dos Reels; gerada por código, sem direito autoral de terceiros
 FPS = 24
+LADO = "1080:1920"
 OCUPADO = ("storyboard", "video", "frase")
 FIM = 3  # segundos do quadro final: vai direto do Codex para o vídeo, porque o Muse redesenha a textura no close
 
@@ -51,6 +54,7 @@ ESTILOS = {
     "sistema": ("Sistema ou site (mande um print)", "AI storyboard for SaaS product ad: pessoa adulta resolvendo o trabalho com o sistema no notebook. Cena 1, a correria de antes; cena 2, usando o sistema com calma; cena 3, o alívio com tudo em ordem."),
     "app": ("Aplicativo de celular (mande um print)", "AI storyboard for mobile app ad: pessoa adulta usando o aplicativo no dia a dia, com o celular na mão, em três momentos: a necessidade, o toque na tela e a satisfação."),
     "servico": ("Prestação de serviço", "AI storyboard for local service ad: profissional adulto chegando, trabalhando com capricho e o resultado entregue ao cliente."),
+    "cuidado": ("Cuidado em casa (saúde e home care)", "AI storyboard for home healthcare brand film: um cuidado de saúde em casa, em três momentos: a profissional de enfermagem chega e é recebida com naturalidade; cuida e conversa, com atenção nas mãos e no olhar; a família retoma um gesto simples da rotina, mais tranquila."),
     "curso": ("Curso ou aula", "AI storyboard for online course ad: aluno adulto estudando em casa, um momento de descoberta e a prática do que aprendeu."),
     "antes_depois": ("Antes e depois", "AI storyboard for before and after ad: o problema, o produto ou serviço em ação e o ambiente arrumado no fim. Só para objetos e lugares, nunca para corpo ou saúde."),
     "beleza": ("Beleza e cuidados", "AI storyboard for beauty ad: textura do produto em close, aplicação com gesto delicado em pessoa adulta e um momento de bem-estar. Sem mostrar antes e depois."),
@@ -83,12 +87,16 @@ IMAGENS = {
     "img_embalagem": ("Embalagem em 3 cores", "Uma embalagem premium para o produto, em 3 imagens: a mesma embalagem em três versões de cor, sem marca inventada e com área lisa para o logotipo.", 3),
     "img_anuncios": ("4 versões de anúncio", "4 anúncios do produto, um por imagem: 1 minimalista, 2 luxo, 3 divertido, 4 natural. Deixe espaço livre para texto.", 4),
     "img_raiox": ("Raio-x", "O produto em raio-x translúcido azul sobre fundo preto, com o contorno interno visível. Só partes prováveis e simples; não invente tecnologia nem componente.", 1),
+    "img_cuidado": ("Cuidado em casa: 4 fotos", "4 fotos de cuidado de saúde em casa, com as mesmas pessoas e a mesma casa: 1 a chegada da profissional de enfermagem, 2 as mãos em um gesto de cuidado, 3 a conversa com a pessoa cuidada e a família, 4 um momento simples da rotina. Deixe uma área calma em cada foto para texto.", 4),
     "img_livre": ("Do meu jeito (descreva abaixo)", "Uma imagem do produto seguindo o pedido da pessoa.", 1),
 }
 FORMATOS = ("4:5", "1:1", "9:16", "16:9")
 MAX_IMAGENS = 9  # com as versões alteradas
 # Nestes a foto é um print: a IA embaralha os textos da tela, então o quadro final usa o print de verdade.
 TELA = {"sistema", "app", "apresentacao_sistema"}
+# Nestes o assunto é gente, não produto: a foto é opcional e serve só de referência de uniforme, ambiente e cores.
+CUIDADO = {"cuidado", "img_cuidado"}
+GENTE = "Fotografia documental realista, como a de um fotógrafo que passou o dia com a família: luz natural de janela, casa brasileira comum e vivida, com objetos do dia a dia, enquadramento simples, lente de 35 a 50 mm. Gente fictícia, adulta e brasileira, de idades, corpos e tons de pele variados: pele com poros, rugas e manchas, cabelo com fios soltos, mãos com marcas da idade, roupa com dobras. Emoção contida: olham uma para a outra ou para o que fazem, nunca para a câmera. Evite cara de banco de imagem: sorriso largo posado, pele lisa, todo mundo arrumado, casa de revista, luz de estúdio. A pessoa cuidada aparece com dignidade: vestida, confortável, participando. Sem ferida, sangue, agulha, nudez, choro nem sofrimento. A equipe é de enfermagem, com uniforme liso, sem logotipo nem texto, e procedimento só sugerido. Confira mãos, dedos e equipamentos antes de entregar."
 # O que a pessoa lê ao escolher. A foto de exemplo de cada um fica em pool/public/exemplos/<id>.jpg.
 EXPLICA = {
     "campanha": "Ensaio elegante: o produto em destaque, o detalhe do material e alguém usando. Para apresentar a marca.",
@@ -102,6 +110,7 @@ EXPLICA = {
     "sistema": "Curto e de venda: a correria de antes, a pessoa usando e o alívio. Depois entram os seus prints de verdade, com zoom.",
     "app": "Uma pessoa usando o aplicativo no dia a dia e, depois, as suas telas de verdade com zoom.",
     "servico": "O profissional chega, trabalha com capricho e entrega o resultado.",
+    "cuidado": "A enfermagem chega, cuida e a família respira. Gente com cara de gente. Não precisa de foto: se mandar, serve de referência de uniforme e cores.",
     "curso": "Um aluno estudando, a hora em que ele entende e a prática do que aprendeu.",
     "antes_depois": "O problema, a solução em ação e tudo arrumado no fim. Só para objetos e lugares.",
     "beleza": "Textura do creme em close, aplicação delicada e bem-estar.",
@@ -131,6 +140,7 @@ EXPLICA = {
     "img_embalagem": "A mesma embalagem em três cores, com espaço liso para o seu logo.",
     "img_anuncios": "Quatro anúncios: minimalista, luxo, divertido e natural, com espaço para texto.",
     "img_raiox": "O produto translúcido em azul, mostrando o contorno de dentro.",
+    "img_cuidado": "Quatro fotos realistas da mesma família e da profissional, sem cara de banco de imagem. Não precisa de foto.",
     "img_livre": "Você descreve e o Codex cria a imagem.",
 }
 
@@ -154,26 +164,44 @@ def texto(v, maximo):
 
 
 def fotos(j):
-    return ["produto.jpg", *(f"produto-{i}.jpg" for i in range(2, j.get("fotos", 1) + 1))]
+    return ["produto.jpg", *(f"produto-{i}.jpg" for i in range(2, j.get("fotos", 1) + 1))][:j.get("fotos", 1)]
+
+
+def licoes():
+    """O que o dono pediu para melhorar em vídeos anteriores. Vale para todos os próximos."""
+    try:
+        return json.loads((PASTA / "licoes.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+
+
+def aprendido():
+    return "\nO dono já corrigiu vídeos anteriores. Siga sempre:\n" + "\n".join(f"- {x}" for x in licoes()) if licoes() else ""
+
+
+def referencia(j):
+    return ("As imagens anexadas (" + ", ".join(fotos(j)) + ") são só referência de uniforme, ambiente e cores. Não recrie as pessoas que aparecem nelas. " if j.get("fotos", 1) else "Não há imagem anexada: crie do zero. ") + GENTE
 
 
 def pedido_codex(j):
     extra = f"\nPedido da pessoa (vale para cenário, público, clima e narração): {j['pedido']}" if j["pedido"] else ""
-    tela, n = j["estilo"] in TELA, j.get("fotos", 1)
-    nomes = ", ".join(f"quadro-{i}.png" for i in range(1, QUADROS + (1 if tela else 2)))
-    oque = ("As imagens anexadas são prints reais do sistema, nesta ordem: " + ", ".join(fotos(j)) + ". Use só para entender o que ele faz e as cores. Nas cenas, o aparelho aparece de lado, de costas ou com a tela desfocada, nunca com texto legível" if tela
+    extra += aprendido()
+    print_, gente, n = j["estilo"] in TELA, j["estilo"] in CUIDADO, j.get("fotos", 1)
+    nomes = ", ".join(f"quadro-{i}.png" for i in range(1, QUADROS + (1 if print_ else 2)))
+    oque = ("As imagens anexadas são prints reais do sistema, nesta ordem: " + ", ".join(fotos(j)) + ". Use só para entender o que ele faz e as cores. Nas cenas, o aparelho aparece de lado, de costas ou com a tela desfocada, nunca com texto legível" if print_
+            else referencia(j) if gente
             else "As imagens anexadas (" + ", ".join(fotos(j)) + ") mostram o produto: preserve forma, cor, textura e marcas existentes, sem inventar logotipo")
-    final = "" if tela else f"Gere também um último quadro, quadro-{QUADROS + 1}.png, no mesmo lugar e luz: só o produto inteiro e bem nítido, na metade de baixo, com a metade de cima limpa.\n"
+    final = "" if print_ else f"Gere também um último quadro, quadro-{QUADROS + 1}.png, com as mesmas pessoas e o mesmo lugar: um momento calmo, com elas na metade de baixo e a metade de cima limpa.\n" if gente else f"Gere também um último quadro, quadro-{QUADROS + 1}.png, no mesmo lugar e luz: só o produto inteiro e bem nítido, na metade de baixo, com a metade de cima limpa.\n"
     telas = (f"""
-   "telas": exatamente {n} item(ns), um por print, na ordem: {{"fala": "uma frase de 8 a 16 palavras sobre o que essa tela faz para quem usa", "x": 0.5, "y": 0.5}}, em que x e y (0 a 1, a partir do canto de cima à esquerda do print) marcam o centro da parte que a fala cita, para o zoom. Fale só do que aparece no print. Não leia em voz alta nome, telefone, e-mail nem outro dado de pessoa.""" if tela else "")
+   "telas": exatamente {n} item(ns), um por print, na ordem: {{"fala": "uma frase de 8 a 16 palavras sobre o que essa tela faz para quem usa", "titulo": "2 a 4 palavras que dizem o que é essa tela", "x": 0.3, "y": 0.4, "w": 0.35, "h": 0.3}}, em que x, y, w e h (frações de 0 a 1 do print; x e y são o canto de cima à esquerda) marcam o bloco de que a fala trata: ele aparece recortado e grande no vídeo. Escolha um cartão ou bloco com conteúdo interessante, com w entre 0.25 e 0.45, e confira que as bordas não cortam nenhum texto. Nunca o menu lateral nem uma área vazia. Fale só do que aparece no print. Não leia em voz alta nome, telefone, e-mail nem outro dado de pessoa.""" if print_ else "")
     return f"""{ESTILOS[j['estilo']][1]}{extra}
 
 {oque}.
 1. Crie um storyboard de {QUADROS} quadros para um vídeo vertical de 10 segundos de venda no Instagram.
-2. Gere cada quadro SEPARADO com a ferramenta de imagem embutida (image_gen), foto realista VERTICAL 9:16, {"no clima e nas cores dos prints" if tela else "usando as imagens anexadas como referência"}, sem texto na imagem. Mesma luz, mesmo lugar e, se houver gente, a mesma pessoa adulta fictícia com a mesma roupa em todos. Não recrie pessoa real que apareça na foto.
+2. Gere cada quadro SEPARADO com a ferramenta de imagem embutida (image_gen), foto realista VERTICAL 9:16, {"no clima e nas cores dos prints" if print_ else "no clima descrito acima" if gente else "usando as imagens anexadas como referência"}, sem texto na imagem. Mesma luz, mesmo lugar e, se houver gente, a mesma pessoa adulta fictícia com a mesma roupa em todos. Não recrie pessoa real que apareça na foto.
 {final}3. Copie os arquivos para esta pasta como {nomes}.
-4. Grave storyboard.json: {{"titulo": "...", "frase": "frase curta de venda", "abertura": "...", "quadros": [{{"cena": "o que aparece", "movimento": "o que se mexe e como a câmera anda"}}]{', "telas": [...]' if tela else ''}}}, com {QUADROS} itens em "quadros" (sem o último), tudo em português do Brasil, sem marcar tempos nem falar do quadro final. Escreva "a câmera", nunca "o celular", para quem filma.
-   "abertura": narração das {QUADROS} cenas, de 22 a 27 palavras, em frases de conversa ligadas entre si, sem descrever a imagem.{telas}
+4. Grave storyboard.json: {{"titulo": "...", "frase": "{'frase curta e acolhedora, sem promessa' if gente else 'frase curta de venda'}", "abertura": "...", "quadros": [{{"cena": "o que aparece", "movimento": "o que se mexe e como a câmera anda"}}]{', "telas": [...]' if print_ else ''}}}, com {QUADROS} itens em "quadros" (sem o último), tudo em português do Brasil, sem marcar tempos nem falar do quadro final. Escreva "a câmera", nunca "o celular", para quem filma.
+   "abertura": narração das {QUADROS} cenas, de {"28 a 33" if print_ else "22 a 27"} palavras, em frases de conversa ligadas entre si, sem descrever a imagem.{telas}
    A narração termina com a "frase". Escreva "inteligência artificial", não "IA". Não invente preço, prazo, número, promessa de resultado nem depoimento.
 Não leia skills nem outros arquivos, não faça perguntas e não use outra forma de gerar imagem."""
 
@@ -184,10 +212,11 @@ REGRAS_IMAGEM = "Preserve forma, cor, textura e marcas existentes do produto, se
 def pedido_imagens(j):
     _, oque, n = IMAGENS[j["estilo"]]
     extra = f"\nPedido da pessoa: {j['pedido']}" if j["pedido"] else ""
+    extra += aprendido()
     return f"""{oque}{extra}
 
-{"A imagem anexada (produto.jpg) é o produto" if j.get("fotos", 1) == 1 else "As imagens anexadas (" + ", ".join(fotos(j)) + ") mostram o mesmo produto"}.
-1. Gere {n} imagem(ns), cada uma em arquivo SEPARADO, com a ferramenta de imagem embutida (image_gen), no formato {j['formato']}, usando o que foi anexado como referência. Sem texto na imagem, salvo o que o pedido da pessoa mandar escrever.
+{referencia(j) if j["estilo"] in CUIDADO else "A imagem anexada (produto.jpg) é o produto" if j.get("fotos", 1) == 1 else "As imagens anexadas (" + ", ".join(fotos(j)) + ") mostram o mesmo produto"}.
+1. Gere {n} imagem(ns), cada uma em arquivo SEPARADO, com a ferramenta de imagem embutida (image_gen), no formato {j['formato']}{"" if j["estilo"] in CUIDADO else ", usando o que foi anexado como referência"}. Sem texto na imagem, salvo o que o pedido da pessoa mandar escrever.
 2. Copie para esta pasta como {", ".join(f"quadro-{i}.png" for i in range(1, n + 1))}.
 3. Grave storyboard.json: {{"titulo": "título curto", "quadros": [{{"cena": "o que aparece", "movimento": ""}}]}}, com {n} item(ns) em "quadros", em português do Brasil.
 {REGRAS_IMAGEM}"""
@@ -202,7 +231,7 @@ Copie o resultado para esta pasta como {novo}. {REGRAS_IMAGEM}"""
 def pedido_muse(j):
     cenas = " ".join(f"Cena {i}: {q['cena']} {q['movimento']}" for i, q in enumerate(j["quadros"], 1))
     return (f"Gere um vídeo vertical 9:16 de 10 segundos para venda no Instagram, a partir das imagens anexadas. As {QUADROS} primeiras são as cenas, nesta ordem. "
-            + ("" if j["estilo"] in TELA else "A última mostra o produto exato: copie dela a forma, a cor e a textura, sem mudar o desenho. ") +
+            + ("Expressões e gestos contidos e naturais, sem sorriso posado, ninguém olha para a câmera. " if j["estilo"] in CUIDADO else "" if j["estilo"] in TELA else "A última mostra o produto exato: copie dela a forma, a cor e a textura, sem mudar o desenho. ") +
             f"{cenas} Cortes secos, uma cena por vez em tela cheia, nunca em grade. Mesma pessoa, mesma roupa e mesmo lugar em todas. "
             "Ninguém segura câmera nem celular que não esteja nas cenas. Movimento natural, som ambiente do lugar, sem música e sem fala. Sem texto escrito, sem legenda e sem logotipo novo.")
 
@@ -225,7 +254,7 @@ def legendas(blocos, caminho):
                 linhas.append(f"Dialogue: 0,{hora(grupo[0][0])},{hora(max(fim, grupo[0][0] + 0.1))},L,,0,0,0,," + re.sub(r"[{}\\\\]", "", " ".join(g[2] for g in grupo)))
                 grupo = []
     caminho.write_text("[Script Info]\nPlayResX: 720\nPlayResY: 1280\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV\n"
-                       f"Style: L,{'Segoe UI' if 'segoe' in FONTE else 'DejaVu Sans'},50,&H00FFFFFF,&H60000000,&H60000000,1,3,10,0,2,50,50,270\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n" + "\n".join(linhas) + "\n", encoding="utf-8")
+                       f"Style: L,{'Segoe UI' if 'segoe' in FONTE else 'DejaVu Sans'},50,&H00FFFFFF,&H60000000,&H60000000,1,3,10,0,2,50,50,232\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n" + "\n".join(linhas) + "\n", encoding="utf-8")
 
 
 def ler_srt(f, falas, total):
@@ -283,24 +312,19 @@ def montar(pasta, j):
     for i, linha in enumerate(textwrap.wrap(frase, 20)[:4]):
         (pasta / f"linha-{i}.txt").write_text(linha, encoding="utf-8")
         # Só no quadro final, que tem a metade de cima livre: nas cenas tapava rosto. 20% da altura: abaixo da faixa que o Instagram cobre.
-        textos.append(f"drawtext=fontfile={FONTE}:textfile=linha-{i}.txt:expansion=none:enable='gte(t,{inicio[-1]})':fontsize=h/21:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=14:x=(w-text_w)/2:y=h*0.2+{i}*h/14")
+        textos.append(f"drawtext=fontfile={FONTE}:textfile=linha-{i}.txt:expansion=none:enable='gte(t,{inicio[-1]})':fontsize=h/21:fontcolor=white:box=1:boxcolor=black@0.55:boxborderw=20:x=(w-text_w)/2:y=h*0.2+{i}*h/14")
     ent = ["-i", "bruto.mp4"]
-    g = [f"[0:v]scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280,fps={FPS},tpad=stop_mode=clone:stop_duration={durs[0]},trim=0:{durs[0]},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v0]"]
+    g = [f"[0:v]scale={LADO}:force_original_aspect_ratio=increase:flags=lanczos,crop={LADO},fps={FPS},tpad=stop_mode=clone:stop_duration={durs[0]},trim=0:{durs[0]},setpts=PTS-STARTPTS,setsar=1,format=yuv420p[v0]"]
     for i, t in enumerate(telas, 1):
-        ent += ["-i", fotos(j)[i - 1]]
-        w, h = map(int, roda(["ffprobe", "-v", "error", "-show_entries", "stream=width,height", "-of", "csv=p=0:s=x", fotos(j)[i - 1]], 30, cwd=pasta).stdout.strip().split("x"))
-        # print inteiro sobre o próprio fundo desfocado e, depois, zoom na parte que a fala cita
-        e = min(1360 / w, 1900 / h)
-        lw, lh = int(w * e) // 2 * 2, int(h * e) // 2 * 2
-        x0, y0 = (1440 - lw) // 2, max(260, (2160 - lh) // 2)
-        cx, cy, z = x0 + lw * t["x"], y0 + lh * t["y"], 1.9 if w > h else 1.35
-        p = f"clip((on/{FPS}-0.9)/1.2,0,1)"
-        zoom = f"1+{z - 1}*{p}*{p}*(3-2*{p})+0.0004*on"
-        g.append(f"[{i}:v]split[a{i}][b{i}];[a{i}]scale=1440:2560:force_original_aspect_ratio=increase,crop=1440:2560,boxblur=40:3,eq=brightness=-0.15[f{i}];[b{i}]scale={lw}:{lh}:flags=lanczos[t{i}];"
-                 f"[f{i}][t{i}]overlay={x0}:{y0},zoompan=z='{zoom}':x='clip({cx:.1f}-iw/zoom/2,0,iw-iw/zoom)':y='clip({cy:.1f}-ih/zoom/2,0,ih-ih/zoom)':d={round(durs[i] * FPS)}:s=720x1280:fps={FPS},setsar=1,format=yuv420p[v{i}]")
+        if not tela.segmento(pasta / fotos(j)[i - 1], t, durs[i], FPS, FONTE, pasta / f"tela-{i}.mp4", pasta / "produto.jpg"):
+            raise Erro(f"Não consegui montar a imagem {i}.")
+        ent += ["-i", f"tela-{i}.mp4"]
+        g.append(f"[{i}:v]setsar=1,format=yuv420p[v{i}]")
+    if telas:
+        tela.final(pasta / "produto.jpg", pasta / f"quadro-{QUADROS + 1}.png")
     u = len(telas) + 1
     ent += ["-i", f"quadro-{QUADROS + 1}.png"]
-    g.append(f"[{u}:v]scale=1440:2560:force_original_aspect_ratio=increase,crop=1440:2560,zoompan=z='1+0.001*on':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={round(durs[-1] * FPS)}:s=720x1280:fps={FPS},setsar=1,format=yuv420p[v{u}]")
+    g.append(f"[{u}:v]scale=1440:2560:force_original_aspect_ratio=increase,crop=1440:2560,zoompan=z='1+0.001*on':x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d={round(durs[-1] * FPS)}:s={LADO.replace(':', 'x')}:fps={FPS},setsar=1,format=yuv420p[v{u}]")
     g.append("".join(f"[v{i}]" for i in range(u + 1)) + f"concat=n={u + 1}:v=1," + ",".join(["subtitles=legenda.ass:fontsdir=fonte", *textos]) + "[v]")
     # Som: o lugar bem baixo, a trilha, e a voz por cima abaixando a trilha.
     sons, n = [], u
@@ -328,6 +352,8 @@ def montar(pasta, j):
     for f in [*pasta.glob("linha-*.txt"), pasta / "legenda.ass"]:
         f.unlink()
     shutil.rmtree(pasta / "fonte")
+    for f in pasta.glob("tela-*.mp4"):
+        f.unlink()
     if r.returncode:
         print("ffmpeg:", r.stderr[-1500:], flush=True)
         raise Erro("Não consegui montar o vídeo.")
@@ -356,7 +382,7 @@ class Estudio:
         t.replace(f)
 
     def ver(self):
-        return {"agora": time.time(), "estilos": {k: v[0] for k, v in ESTILOS.items()}, "imagens": {k: v[0] for k, v in IMAGENS.items()}, "explica": EXPLICA, "tela": sorted(TELA), "vozes": [[k, v] for k, v in VOZES.items()], "max_fotos": MAX_FOTOS, "formatos": FORMATOS, "max_imagens": MAX_IMAGENS, "trabalhos": [{**j, "tem_video": (PASTA / j["id"] / "video.mp4").is_file()} for j in sorted(self.jobs.values(), key=lambda j: -j["criado"])[:30]]}
+        return {"agora": time.time(), "estilos": {k: v[0] for k, v in ESTILOS.items()}, "imagens": {k: v[0] for k, v in IMAGENS.items()}, "explica": EXPLICA, "tela": sorted(TELA), "sem_foto": sorted(CUIDADO), "licoes": licoes(), "vozes": [[k, v] for k, v in VOZES.items()], "max_fotos": MAX_FOTOS, "formatos": FORMATOS, "max_imagens": MAX_IMAGENS, "trabalhos": [{**j, "tem_video": (PASTA / j["id"] / "video.mp4").is_file()} for j in sorted(self.jobs.values(), key=lambda j: -j["criado"])[:30]]}
 
     def acha(self, b, *precisa):
         j = self.jobs.get(b.get("id")) if isinstance(b.get("id"), str) else None
@@ -396,7 +422,9 @@ class Estudio:
         if b.get("voz", "") not in VOZES:
             raise Erro("Escolha a voz da lista.")
         envio = b.get("fotos") if isinstance(b.get("fotos"), list) else [b.get("foto")]
-        if not 1 <= len(envio) <= MAX_FOTOS:
+        if b["estilo"] in CUIDADO and envio == [None]:
+            envio = []
+        if not (b["estilo"] not in CUIDADO) <= len(envio) <= MAX_FOTOS:
             raise Erro(f"Mande de 1 a {MAX_FOTOS} imagens.")
         i = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
         p = PASTA / i
@@ -494,24 +522,21 @@ class Estudio:
         nomes = [f"quadro-{i}.png" for i in range(1, QUADROS + (1 if j["estilo"] in TELA else 2))]
         s, cenas = self.codex(p, pedido_codex(j), nomes, QUADROS, fotos(j))
         if j["estilo"] in TELA:
-            r = roda(["ffmpeg", "-v", "error", "-y", "-i", "produto.jpg", "-filter_complex",
-                      "[0]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=40:3,eq=brightness=-0.15[f];"
-                      "[0]scale=980:1150:force_original_aspect_ratio=decrease[t];[f][t]overlay=(W-w)/2:620+(1150-h)/2", "-frames:v", "1", f"quadro-{QUADROS + 1}.png"], 60, cwd=p)
-            if r.returncode:
-                raise Erro("Não consegui montar o quadro final com o seu print.")
+            tela.final(p / "produto.jpg", p / f"quadro-{QUADROS + 1}.png")
         frase, telas = j["frase"] or texto(s.get("frase"), 88), []
         if j["estilo"] in TELA:
             vindas = s.get("telas") if isinstance(s.get("telas"), list) else []
             for i in range(j.get("fotos", 1)):
                 t = vindas[i] if i < len(vindas) and isinstance(vindas[i], dict) else {}
+                tam = lambda c: min(1.0, max(0.0, float(t[c]))) if type(t.get(c)) in (int, float) else 0
                 foco = lambda c: min(1.0, max(0.0, float(t[c]))) if type(t.get(c)) in (int, float) else 0.5
-                telas.append({"x": foco("x"), "y": foco("y"), "fala": texto(t.get("fala"), 140)})
-        falas = [texto(s.get("abertura"), 210), *(t.pop("fala") for t in telas), frase]
+                telas.append({"x": foco("x"), "y": foco("y"), "w": tam("w"), "h": tam("h"), "titulo": texto(t.get("titulo"), 44), "fala": texto(t.get("fala"), 140)})
+        falas = [texto(s.get("abertura"), 260), *(t.pop("fala") for t in telas), frase]
         self.muda(j, fase="storyboard_pronto", titulo=texto(s.get("titulo"), 120), frase=frase, quadros=cenas, telas=telas, narracao=falas, aviso="", versao=int(time.time()))
 
     def video(self, j, p):
         # A referência do produto é o quadro final, e não a foto original: o Muse já transformou a foto de fundo branco em cena.
-        refs = [x for i in range(1, QUADROS + (1 if j["estilo"] in TELA else 2)) for x in ("--ref", f"quadro-{i}.png")]
+        refs = [x for i in range(1, QUADROS + (1 if j["estilo"] in TELA | CUIDADO else 2)) for x in ("--ref", f"quadro-{i}.png")]
         r = roda([sys.executable, "-B", MUSE, "video", pedido_muse(j), *refs, "--size", "9:16", "--seconds", "10", "--saida", ".", "--nome", "muse"], 1900, cwd=p)
         feito = sorted(p.glob("muse-*.mp4"), key=os.path.getmtime)
         if not feito:
@@ -549,6 +574,23 @@ class Estudio:
         j["voz_feita"] = None if reserva else pronta
         return "A voz escolhida não respondeu, então quem narrou foi a voz reserva (Thalita)." if reserva else ""
 
+    def licao(self, b):
+        """Guarda ou apaga (pelo texto) um aprendizado."""
+        with self.trava:
+            tem, t = licoes(), texto(b.get("texto"), 200)
+            if b.get("apagar") is True:
+                tem = [x for x in tem if x != t]
+            elif not t:
+                raise Erro("Escreva o que melhorar.")
+            elif t not in tem:
+                if len(tem) >= 20:
+                    raise Erro("Já são 20 aprendizados. Apague um antigo.")
+                tem.append(t)
+            f = PASTA / "licoes.tmp"
+            f.write_text(json.dumps(tem, ensure_ascii=False), encoding="utf-8")
+            f.replace(PASTA / "licoes.json")
+        return {"licoes": tem}
+
     def ajusta(self, j, b):
         """Textos e voz mudados na tela. Devolve uma cópia: se outro trabalho estiver rodando, nada muda."""
         novo = {**j}
@@ -564,7 +606,7 @@ class Estudio:
             certo = len(j.get("telas") or []) + 2
             if not isinstance(b["narracao"], list) or len(b["narracao"]) != certo:
                 raise Erro(f"A narração precisa ter {certo} partes. Deixe em branco a que não quiser.")
-            novo["narracao"] = [texto(x, 220) for x in b["narracao"]]
+            novo["narracao"] = [texto(x, 260) for x in b["narracao"]]
             if len(" ".join(novo["narracao"])) > 800:
                 raise Erro("A narração pode ter até 800 letras no total. Encurte um pouco.")
         return novo
@@ -625,7 +667,9 @@ def criar(e):
                 if self.path == "/api/criar":
                     r = e.criar(b)
                 elif self.path == "/api/refazer":
-                    r = e.refazer(e.acha(b, "produto.jpg"))
+                    r = e.refazer(e.acha(b))
+                elif self.path == "/api/licao":
+                    r = e.licao(b)
                 elif self.path == "/api/mudar":
                     r = e.mudar(b)
                 elif self.path == "/api/video":
