@@ -180,6 +180,8 @@ function tile(p, i) {
     setTimeout(load, 1500);
   }, "", "play");
   const liga = btn(p.enabled ? "Desligar" : "Ligar", async () => { await api(`/admin/providers/${p.id}`, "PUT", { enabled: !p.enabled }); await load(); }, p.enabled ? "" : "pri");
+  // só nas IAs próprias: os outros provedores podem recusar esse campo
+  const pensa = ehLocal(p) || p.semPensar || /ia\.thinkoutbox|172\.17\.0\.1/.test(p.baseURL) ? btn(p.semPensar ? "Pensar: desligado" : "Pensar: ligado", async () => { await api(`/admin/providers/${p.id}`, "PUT", { semPensar: !p.semPensar }); await load(); }, "", null, p.semPensar ? "Responde direto, mais rápido. Clique para voltar a pensar antes." : "Pensa antes de responder, melhor em tarefa difícil. Clique para responder direto.") : null;
   const mudaLocal = (rota) => async () => {
     if (!confirm(rota === "ligar" ? "Ligar o modelo no PC? Ele usa a placa de vídeo e muita RAM: deixe uns 14 GB livres antes, senão fica lento."
       : "Desligar o modelo no PC? Libera a RAM e a placa de vídeo. Conversas em andamento nele são interrompidas.")) return;
@@ -205,7 +207,7 @@ function tile(p, i) {
       h("div", { class: "row" }, btn("↑", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: -1 }); await load(); }, "ic", null, "Subir na ordem"), btn("↓", async () => { await api(`/admin/providers/${p.id}/move`, "POST", { dir: 1 }); await load(); }, "ic", null, "Descer na ordem"))),
     h("div", { class: "tmet" }, h("span", {}, h("i", {}, "Restante"), h("b", { class: rem == null ? "mut" : "ok" }, rem == null ? "—" : num(rem))), h("span", {}, h("i", {}, "Consumido"), h("b", {}, num(u.total))), h("span", {}, h("i", {}, "Tempo médio"), h("b", {}, secs(p.state.avgMs)))),
     h("div", { class: "chips" }, p.models.slice(0, 3).map((m) => h("span", { class: "chip" }, m)), p.models.length > 3 ? h("span", { class: "chip more" }, `+${p.models.length - 3}`) : null),
-    h("div", { class: "tact" }, botoes, test, btn("Editar", async () => form(p)), toggle),
+    h("div", { class: "tact" }, botoes, pensa, test, btn("Editar", async () => form(p)), toggle),
     body, out);
 }
 
