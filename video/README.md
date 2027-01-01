@@ -1,11 +1,15 @@
 # Vídeos de produto
 
-Foto do produto → storyboard (Codex) → vídeo vertical (Muse) → frase na tela (ffmpeg). A tela é a página **Vídeos** do painel do pool (http://127.0.0.1:4380/#videos).
+Fotos ou prints → cenas e roteiro (Codex) → clipe de 10 s (Muse) → telas com zoom, narração, legenda e música (ffmpeg). A tela é a página **Vídeos** do painel do pool (http://127.0.0.1:4380/#videos).
 
-1. **Criar storyboard:** escolha a foto, o estilo e, se quiser, descreva o que espera. O Codex cria 3 cenas verticais e um quadro final do produto (3 a 5 min, usa o limite do plano do ChatGPT).
-2. Confira as cenas. **Refazer as cenas** cria outras com a mesma foto.
-3. **Gerar vídeo:** o Muse recebe as 3 cenas e o quadro final e devolve 10 s com som (1 a 6 min, na conta logada na ponte do Muse).
-4. O quadro final entra por 3 s direto do Codex, com a frase, porque o Muse redesenha a textura nos closes. Nos estilos Sistema e Aplicativo, o quadro final é o print de verdade, porque a IA embaralha os textos da tela. **Trocar a frase** refaz só o texto, em segundos, sem gerar outro vídeo.
+1. **Estilo:** cada cartão tem exemplo (`pool/public/exemplos/<id>.jpg`) e explicação (`EXPLICA`).
+2. **Imagens:** de 1 a 6, na ordem. Nos estilos de tela (`TELA`), cada print vira uma tela de verdade no vídeo, com zoom na parte que a fala cita, e nunca vai ao Muse, porque a IA embaralha os textos. Nos outros, são ângulos do produto para o Codex.
+3. **Criar cenas e roteiro** (3 a 5 min, limite do plano do ChatGPT): 3 cenas, quadro final e a narração, que dá para editar antes de gerar.
+4. **Gerar vídeo** (2 a 8 min): o Muse anima as cenas, a voz sai da Modal (`/mnt/e/skills/voz-thinkout`) e o ffmpeg monta. **Montar de novo** troca textos, voz ou música sem gerar outro clipe; a voz só é refeita se o texto ou a voz mudou.
+
+A voz da Rafa é só para vídeo da ThinkOut. Se a voz falhar, o vídeo sai sem ela e a tela avisa. `trilha.mp3` é a base dos Reels, gerada por código.
+
+O Gerencial tem a mesma lista em Marketing > Vídeos e imagens com IA. Estilo novo entra aqui e lá: `infra/video-agent/ferramentas/material.py`, `apps/web/src/lib/materiais.ts` e `apps/web/public/materiais/`.
 
 **Só imagem:** vista explodida, knolling, camadas, blueprint, ângulos, embalagem, anúncios e outros (`IMAGENS`), no formato escolhido. **Mudar só isso** altera uma parte de uma imagem e guarda a original (até 9 por trabalho).
 

@@ -143,4 +143,7 @@ tr:last-child td { border-bottom:0; } tbody tr:hover td { background:#ffffff05; 
 .previa { max-height:150px; max-width:100%; border-radius:10px; margin-bottom:12px; } .previa[hidden] { display:none; }
 details { margin-bottom:10px; } summary { cursor:pointer; } textarea { width:100%; } .bad { color:var(--bad); } .acc { color:var(--acc); }
 .foto { padding:0; border:2px solid transparent; border-radius:12px; background:none; flex:none; } .foto.on { border-color:var(--acc); } .foto img { display:block; }
-.grande img { max-width:100%; max-height:520px; border-radius:12px; display:block; margin-bottom:8px; } label[hidden] { display:none; }
+.grande img { max-width:100%; max-height:520px; border-radius:12px; display:block; margin-bottom:8px; } label[hidden] { display:none !important; }
+.estilos { display:grid; grid-template-columns:repeat(auto-fill,minmax(160px,1fr)); gap:10px; margin:8px 0 18px; }
+.estilo { display:flex; flex-direction:column; align-items:stretch; gap:5px; padding:8px; text-align:left; white-space:normal; border:2px solid var(--line, #333); border-radius:12px; background:var(--card2); font-weight:400; } .estilo.on { border-color:var(--acc); } .estilo img { width:100%; aspect-ratio:1; object-fit:cover; border-radius:8px; background:#0003; } .estilo b { font-size:13px; } .estilo span { font-size:12px; line-height:1.4; }
+.envio { margin:0; flex:none; } .envio img { height:150px; display:block; } .envio figcaption { display:flex; gap:6px; align-items:center; margin-top:4px; font-size:12px; } .envio button { padding:2px 9px; }

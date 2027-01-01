@@ -21,14 +21,27 @@ import re
 nomes = re.findall(r"quadro-\d\.png", re.search(r"para esta pasta como (.*)", pedido)[1])
 for n in nomes: subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=c=red:s=90x160", "-frames:v", "1", n], check=True)
 if "Edite a imagem" in pedido: sys.exit()
-json.dump({"titulo": "T", "frase": "Calce: 100% o 'seu' \u2728 e vá", "quadros": [{"cena": f"c{i}", "movimento": "m"} for i in range(int((re.search(r"com (\d) ite", pedido) or [0, 3])[1]))]}, open("storyboard.json", "w"))
+telas = re.search(r"exatamente (\d) item", pedido)
+assert sys.argv.count("-i") == (int(telas[1]) if telas else 1)
+json.dump({"abertura": "Chega de correria, agora tudo fica num lugar só.", "telas": [{"fala": f"Aqui você vê a tela {i}.", "x": 0.2, "y": 9 if i else 0.8} for i in range(int(telas[1]) if telas else 0)], "titulo": "T", "frase": "Calce: 100% o 'seu' \u2728 e vá", "quadros": [{"cena": f"c{i}", "movimento": "m"} for i in range(int((re.search(r"com (\d) ite", pedido) or [0, 3])[1]))]}, open("storyboard.json", "w"))
 """
 MUSE = """import subprocess, sys
 assert sys.argv.count("--ref") == (4 if "produto exato" in sys.argv[2] else 3) and len(sys.argv[2]) <= 4000
 subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc=s=720x1280:r=24:d=2", "-f", "lavfi", "-i", "sine=d=2", "-pix_fmt", "yuv420p", "-shortest", "muse-1-1.mp4"], check=True)
 """
+VOZ = r"""#!/bin/bash
+[ "$FALSA" = x ] && exit 1
+python3 - "$1" "$2" "$4" <<'P'
+import subprocess, sys
+t, f, v = sys.argv[1:]; open("conta.txt", "a").write(v + "\n")
+ps = t.split(); h = lambda s: f"00:00:{int(s):02},{round(s % 1 * 1000):03}"
+open(f[:-3] + "srt", "w").write("\n".join(f"{i+1}\n{h(i*.4)} --> {h(i*.4+.35)}\n{p}\n" for i, p in enumerate(ps)))
+subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", f"sine=f=300:d={len(ps)*.4}", f], check=True)
+P
+"""
+(T / "voz.sh").write_text(VOZ)
 (T / "codex").write_text(CODEX); (T / "codex").chmod(0o755); (T / "muse.py").write_text(MUSE)
-os.environ.update(SOQUETE=str(T / "s/v.sock"), PASTA=str(T / "jobs"), CODEX_BIN=str(T / "codex"), MUSE_MIDIA=str(T / "muse.py"), PEDIDO=str(T / "pedido.txt"))
+os.environ.update(SOQUETE=str(T / "s/v.sock"), PASTA=str(T / "jobs"), CODEX_BIN=str(T / "codex"), MUSE_MIDIA=str(T / "muse.py"), PEDIDO=str(T / "pedido.txt"), VOZ_SH=str(T / "voz.sh"))
 import estudio  # noqa: E402
 
 
@@ -40,7 +53,7 @@ def pede(metodo, rota, corpo=None):
 
 
 def espera(i):
-    for _ in range(300):
+    for _ in range(900):
         j = next(x for x in pede("GET", "/api")[1]["trabalhos"] if x["id"] == i)
         if j["fase"] not in ("storyboard", "video", "frase"):
             return j
@@ -77,6 +90,21 @@ assert pede("POST", "/api/criar", {"estilo": "livre", "foto": foto})[0] == 400
 _, r = pede("POST", "/api/criar", {"estilo": "sistema", "foto": foto}); j = espera(r["id"]); assert j["fase"] == "storyboard_pronto", j
 assert (T / "jobs" / r["id"] / "quadro-4.png").is_file()
 assert pede("POST", "/api/video", {"id": r["id"]})[0] == 200 and espera(r["id"])["fase"] == "pronto"
+# vários prints com narração: cada print vira uma tela, a voz não é gerada de novo à toa e a falha dela não perde o vídeo
+def dur(i): return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(T / "jobs" / i / "video.mp4")], capture_output=True, text=True).stdout)
+for ruim in ({"fotos": []}, {"fotos": [foto] * 7}, {"fotos": [foto, "lixo"]}, {"fotos": [foto], "voz": "sukuna"}):
+    assert pede("POST", "/api/criar", {"estilo": "sistema", **ruim})[0] == 400, ruim
+_, r = pede("POST", "/api/criar", {"estilo": "apresentacao_sistema", "fotos": [foto] * 3, "voz": "simpatica"}); n = r["id"]; j = espera(n)
+assert j["fase"] == "storyboard_pronto" and len(j["telas"]) == 3 and len(j["narracao"]) == 5 and j["telas"][1]["y"] == 1.0, j
+assert pede("GET", f"/arquivo/{n}/produto-3.jpg")[0] == 200
+assert pede("POST", "/api/video", {"id": n, "narracao": ["x"]})[0] == 400
+assert pede("POST", "/api/video", {"id": n})[0] == 200; j = espera(n); assert j["fase"] == "pronto" and not j["aviso"], j
+assert dur(n) > 2 + 3 * 3.5 + 3 + 1, dur(n)  # a abertura é mais longa que o clipe de mentira
+conta = T / "jobs" / n / "conta.txt"
+pede("POST", "/api/frase", {"id": n, "frase": "Outra"}); assert espera(n)["fase"] == "pronto" and conta.read_text() == "simpatica\n"
+pede("POST", "/api/frase", {"id": n, "narracao": ["Oi {gente}.", "", "Só a dois.", "", "Fim."], "voz": "jovem", "musica": False}); j = espera(n); assert j["fase"] == "pronto" and conta.read_text() == "simpatica\njovem\n", j
+os.environ["FALSA"] = estudio.ENV["FALSA"] = "x"; pede("POST", "/api/frase", {"id": n, "voz": "varejo"}); j = espera(n); assert j["fase"] == "pronto" and "sem voz" in j["aviso"], j
+assert set(estudio.EXPLICA) == {*estudio.ESTILOS, *estudio.IMAGENS}
 # só imagem: quantidade certa, mudança vira mais uma e a original fica, e não vira vídeo
 assert pede("POST", "/api/criar", {"estilo": "img_angulos", "foto": foto})[0] == 400  # falta o formato
 _, r = pede("POST", "/api/criar", {"estilo": "img_angulos", "foto": foto, "formato": "1:1"}); i2 = r["id"]; j = espera(i2)

@@ -214,6 +214,13 @@ export function createServer({ store, pool }) {
         res.writeHead(200, { "Content-Type": type, "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache" });
         return res.end(fs.readFileSync(path.join(root, "public", f)));
       }
+      const exemplo = req.method === "GET" && /^\/exemplos\/([a-z_]{2,40})\.jpg$/.exec(url.pathname);
+      if (exemplo) {
+        const f = path.join(root, "public", "exemplos", `${exemplo[1]}.jpg`);
+        if (!fs.existsSync(f)) return json(res, 404, { error: { message: "Não encontrado." } });
+        res.writeHead(200, { "Content-Type": "image/jpeg", "X-Content-Type-Options": "nosniff", "Cache-Control": "max-age=86400" });
+        return res.end(fs.readFileSync(f));
+      }
       if (url.pathname === "/health") return json(res, 200, { ok: true, providers: store.providers.length });
       if (!url.pathname.startsWith("/v1/") && !url.pathname.startsWith("/admin/")) return json(res, 404, { error: { message: "Não encontrado." } });
       if (!auth(req, res)) return;
