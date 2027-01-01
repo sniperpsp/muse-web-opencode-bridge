@@ -23,7 +23,7 @@ for n in nomes: subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-
 if "Edite a imagem" in pedido: sys.exit()
 telas = re.search(r"exatamente (\d) item", pedido)
 assert sys.argv.count("-i") == (int(telas[1]) if telas else 0 if "crie do zero" in pedido else 1)
-json.dump({"abertura": "Chega de correria, agora tudo fica num lugar só.", "telas": [{"fala": f"Aqui você vê a tela {i}.", "x": 0.2, "y": 9 if i else 0.8, "w": 0.3, "h": 0.3, "titulo": "Tela"} for i in range(int(telas[1]) if telas else 0)], "titulo": "T", "frase": "Calce: 100% o 'seu' \u2728 e vá", "quadros": [{"cena": f"c{i}", "movimento": "m"} for i in range(int((re.search(r"com (\d) ite", pedido) or [0, 3])[1]))]}, open("storyboard.json", "w"))
+json.dump({"abertura": "Chega de correria, agora tudo fica num lugar só. Calce: 100% o 'seu' e vá", "telas": [{"fala": f"Aqui você vê a tela {i}.", "x": 0.2, "y": 9 if i else 0.8, "w": 0.3, "h": 0.3, "titulo": "Tela"} for i in range(int(telas[1]) if telas else 0)], "titulo": "T", "frase": "Calce: 100% o 'seu' \u2728 e vá", "quadros": [{"cena": f"c{i}", "movimento": "m"} for i in range(int((re.search(r"com (\d) ite", pedido) or [0, 3])[1]))]}, open("storyboard.json", "w"))
 """
 MUSE = """import subprocess, sys
 assert sys.argv.count("--ref") == (4 if "produto exato" in sys.argv[2] else 3) and len(sys.argv[2]) <= 4000
@@ -96,6 +96,7 @@ for ruim in ({"fotos": []}, {"fotos": [foto] * 7}, {"fotos": [foto, "lixo"]}, {"
     assert pede("POST", "/api/criar", {"estilo": "sistema", **ruim})[0] == 400, ruim
 _, r = pede("POST", "/api/criar", {"estilo": "apresentacao_sistema", "fotos": [foto] * 3, "voz": "simpatica"}); n = r["id"]; j = espera(n)
 assert j["fase"] == "storyboard_pronto" and len(j["telas"]) == 3 and len(j["narracao"]) == 5 and j["telas"][1]["y"] == 1.0, j
+assert j["narracao"][0].endswith("lugar só."), j["narracao"]  # a frase final não é falada duas vezes
 assert pede("GET", f"/arquivo/{n}/produto-3.jpg")[0] == 200
 assert pede("POST", "/api/video", {"id": n, "narracao": ["x"]})[0] == 400
 assert pede("POST", "/api/video", {"id": n})[0] == 200; j = espera(n); assert j["fase"] == "pronto" and not j["aviso"], j

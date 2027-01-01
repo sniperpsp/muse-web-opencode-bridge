@@ -265,3 +265,8 @@ export function pruneConversations(conversations, current, ttlMs, now = Date.now
     if (item !== current && !item.pendingSubmission && now - item.usedAt > ttlMs) conversations.delete(id);
   }
 }
+
+/** O Muse avisa em texto que a cota de vídeos/imagens da conta acabou; nenhuma mídia virá. */
+export function isMediaLimit(text) {
+  return /limite[^.!?]{0,40}\b(v[ií]deos?|imagens|imagem)\b[^.!?]{0,40}(atingi|acab|esgot)|(atingi|acab|esgot)\w*[^.!?]{0,20}limite[^.!?]{0,40}\b(v[ií]deos?|imagens|imagem)\b|(reached|hit) your[^.!?]{0,30}(video|image)[^.!?]{0,30}limit/i.test(String(text || ""));
+}

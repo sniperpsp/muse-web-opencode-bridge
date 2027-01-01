@@ -202,7 +202,7 @@ def pedido_codex(j):
 {final}3. Copie os arquivos para esta pasta como {nomes}.
 4. Grave storyboard.json: {{"titulo": "...", "frase": "{'frase curta e acolhedora, sem promessa' if gente else 'frase curta de venda'}", "abertura": "...", "quadros": [{{"cena": "o que aparece", "movimento": "o que se mexe e como a câmera anda"}}]{', "telas": [...]' if print_ else ''}}}, com {QUADROS} itens em "quadros" (sem o último), tudo em português do Brasil, sem marcar tempos nem falar do quadro final. Escreva "a câmera", nunca "o celular", para quem filma.
    "abertura": narração das {QUADROS} cenas, de {"28 a 33" if print_ else "22 a 27"} palavras, em frases de conversa ligadas entre si, sem descrever a imagem.{telas}
-   A narração termina com a "frase". Escreva "inteligência artificial", não "IA". Não invente preço, prazo, número, promessa de resultado nem depoimento.
+   A "frase" é falada depois, no fim do vídeo: não a repita na "abertura"{" nem nas falas das telas" if print_ else ""}. Escreva "inteligência artificial", não "IA". Não invente preço, prazo, número, promessa de resultado nem depoimento.
 Não leia skills nem outros arquivos, não faça perguntas e não use outra forma de gerar imagem."""
 
 
@@ -531,7 +531,14 @@ class Estudio:
                 tam = lambda c: min(1.0, max(0.0, float(t[c]))) if type(t.get(c)) in (int, float) else 0
                 foco = lambda c: min(1.0, max(0.0, float(t[c]))) if type(t.get(c)) in (int, float) else 0.5
                 telas.append({"x": foco("x"), "y": foco("y"), "w": tam("w"), "h": tam("h"), "titulo": texto(t.get("titulo"), 44), "fala": texto(t.get("fala"), 140)})
-        falas = [texto(s.get("abertura"), 260), *(t.pop("fala") for t in telas), frase]
+        abertura = texto(s.get("abertura"), 260)
+        if telas and frase and plano(abertura).endswith(plano(frase)) and plano(abertura) != plano(frase):
+            # o Codex às vezes já fecha a abertura com a frase final, e ela seria falada duas vezes
+            partes = re.split(r"(?<=[.!?])\s+", abertura)
+            while len(partes) > 1 and plano(partes[-1]) in plano(frase):
+                partes.pop()
+            abertura = " ".join(partes)
+        falas = [abertura, *(t.pop("fala") for t in telas), frase]
         self.muda(j, fase="storyboard_pronto", titulo=texto(s.get("titulo"), 120), frase=frase, quadros=cenas, telas=telas, narracao=falas, aviso="", versao=int(time.time()))
 
     def video(self, j, p):

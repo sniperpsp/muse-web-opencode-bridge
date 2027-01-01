@@ -8,7 +8,7 @@ import { createConnection } from "node:net";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
-import { conversationMessages, currentReply, finalText, pruneConversations, localTitle, looksLikeToolCall, parseContent, parseToolCall, simpleGreeting } from "./protocol.js";
+import { conversationMessages, currentReply, isMediaLimit, finalText, pruneConversations, localTitle, looksLikeToolCall, parseContent, parseToolCall, simpleGreeting } from "./protocol.js";
 import { checkPromptLength, fitHistory, isDeliveryError, isPromptSizeError, needsRotation } from "./protocol.js";
 import { checkUpdate } from "./updates.js";
 import { createRequestQueue } from "./queue.js";
@@ -877,6 +877,12 @@ async function waitForResponse(beforeMessageIds, beforeMedia, signal) {
     if (want && !(await readMediaSources(signal, want)).some((source) => source && !beforeMedia.includes(source))) {
       // Recusa ou pergunta em texto, sem mídia: o texto parado por 20 s com o Muse ocioso vale como resposta final (a rota devolve no_media com ele), em vez de esperar o prazo todo.
       const texto = String((als.getStore()?.plain ? reply?.markdown : reply?.text) || "").trim();
+      // Cota acabou: o cartão "Fazer upgrade" deixa a resposta marcada como ocupada, e a espera iria até o fim do prazo.
+      if (isMediaLimit(texto)) {
+        conversation.pendingSubmission = undefined;
+        await saveConversations();
+        throw Object.assign(new Error("A conta do Muse atingiu o limite de geração dos últimos 7 dias. Aguarde a liberação ou use outra conta."), { status: 429, code: "muse_media_limit", retryable: false });
+      }
       if (texto && !reply.busy && !/^(pensando|gerando|aguarde|thinking|generating)[.…]*$/i.test(texto)) {
         if (texto !== refusedText) { refusedText = texto; refusedAt = Date.now(); }
         else if (Date.now() - refusedAt >= 20000) return texto;

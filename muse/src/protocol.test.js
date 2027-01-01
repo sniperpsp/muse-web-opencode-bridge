@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
-import { conversationMessages, currentReply, finalText, pruneConversations, localTitle, looksLikeToolCall, parseContent, parseToolCall, simpleGreeting, transcriptDelta } from "./protocol.js";
+import { isMediaLimit, conversationMessages, currentReply, finalText, pruneConversations, localTitle, looksLikeToolCall, parseContent, parseToolCall, simpleGreeting, transcriptDelta } from "./protocol.js";
 import { checkPromptLength, fitHistory, isDeliveryError, isPromptSizeError, needsRotation } from "./protocol.js";
 import { updateStatus } from "./updates.js";
 import { spawn } from "node:child_process";
@@ -388,4 +388,11 @@ test("operação depois de uma frase de apresentação ainda é reconhecida", ()
   const cercado = 'Certo.\n```json\n{"type":"tool_call","name":"Bash","arguments":{"command":"ls"}}\n```';
   assert.deepEqual(parseToolCall(cercado, tools), { name: "Bash", arguments: { command: "ls" } });
   assert.equal(looksLikeToolCall("Resposta normal sem operação."), false);
+});
+
+test("aviso de cota de mídia do Muse é reconhecido", () => {
+  assert.ok(isMediaLimit("tentei gerar agora, mas seu limite de vídeos dos últimos 7 dias foi atingido, então"));
+  assert.ok(isMediaLimit("Você atingiu seu limite semanal de geração de vídeos. Faça upgrade agora"));
+  assert.ok(!isMediaLimit("Pronto, aqui está o seu vídeo de 10 segundos."));
+  assert.ok(!isMediaLimit("Qual é o limite de duração do vídeo?"));
 });
