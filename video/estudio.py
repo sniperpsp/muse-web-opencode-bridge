@@ -173,7 +173,7 @@ def pedido_codex(j):
 2. Gere cada quadro SEPARADO com a ferramenta de imagem embutida (image_gen), foto realista VERTICAL 9:16, {"no clima e nas cores dos prints" if tela else "usando as imagens anexadas como referência"}, sem texto na imagem. Mesma luz, mesmo lugar e, se houver gente, a mesma pessoa adulta fictícia com a mesma roupa em todos. Não recrie pessoa real que apareça na foto.
 {final}3. Copie os arquivos para esta pasta como {nomes}.
 4. Grave storyboard.json: {{"titulo": "...", "frase": "frase curta de venda", "abertura": "...", "quadros": [{{"cena": "o que aparece", "movimento": "o que se mexe e como a câmera anda"}}]{', "telas": [...]' if tela else ''}}}, com {QUADROS} itens em "quadros" (sem o último), tudo em português do Brasil, sem marcar tempos nem falar do quadro final. Escreva "a câmera", nunca "o celular", para quem filma.
-   "abertura": narração das {QUADROS} cenas, de 16 a 22 palavras, em frases de conversa ligadas entre si, sem descrever a imagem.{telas}
+   "abertura": narração das {QUADROS} cenas, de 22 a 27 palavras, em frases de conversa ligadas entre si, sem descrever a imagem.{telas}
    A narração termina com a "frase". Escreva "inteligência artificial", não "IA". Não invente preço, prazo, número, promessa de resultado nem depoimento.
 Não leia skills nem outros arquivos, não faça perguntas e não use outra forma de gerar imagem."""
 
@@ -225,7 +225,7 @@ def legendas(blocos, caminho):
                 linhas.append(f"Dialogue: 0,{hora(grupo[0][0])},{hora(max(fim, grupo[0][0] + 0.1))},L,,0,0,0,," + re.sub(r"[{}\\\\]", "", " ".join(g[2] for g in grupo)))
                 grupo = []
     caminho.write_text("[Script Info]\nPlayResX: 720\nPlayResY: 1280\nWrapStyle: 0\n\n[V4+ Styles]\nFormat: Name,Fontname,Fontsize,PrimaryColour,OutlineColour,BackColour,Bold,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV\n"
-                       f"Style: L,{'Segoe UI' if 'segoe' in FONTE else 'DejaVu Sans'},50,&H00FFFFFF,&H00101010,&H80000000,1,1,4,1,2,50,50,270\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n" + "\n".join(linhas) + "\n", encoding="utf-8")
+                       f"Style: L,{'Segoe UI' if 'segoe' in FONTE else 'DejaVu Sans'},50,&H00FFFFFF,&H60000000,&H60000000,1,3,10,0,2,50,50,270\n\n[Events]\nFormat: Layer,Start,End,Style,Name,MarginL,MarginR,MarginV,Effect,Text\n" + "\n".join(linhas) + "\n", encoding="utf-8")
 
 
 def ler_srt(f, falas, total):
@@ -506,7 +506,7 @@ class Estudio:
                 t = vindas[i] if i < len(vindas) and isinstance(vindas[i], dict) else {}
                 foco = lambda c: min(1.0, max(0.0, float(t[c]))) if type(t.get(c)) in (int, float) else 0.5
                 telas.append({"x": foco("x"), "y": foco("y"), "fala": texto(t.get("fala"), 140)})
-        falas = [texto(s.get("abertura"), 170), *(t.pop("fala") for t in telas), frase]
+        falas = [texto(s.get("abertura"), 210), *(t.pop("fala") for t in telas), frase]
         self.muda(j, fase="storyboard_pronto", titulo=texto(s.get("titulo"), 120), frase=frase, quadros=cenas, telas=telas, narracao=falas, aviso="", versao=int(time.time()))
 
     def video(self, j, p):
