@@ -8,6 +8,7 @@ Liga e desliga a máquina do Colab que serve o modelo do provedor "Colab Abliter
 - **Medido na T4:** Qwen4 35B abliterado cabe inteiro na placa, 54 tokens/s e lê 800/s. Muse Glimmer 1.5 30B usa ferramentas, mas a 11 tokens/s e lendo devagar demais para o jcode: só L4/A100 (ainda não testado nelas).
 - **Desligar:** desativa no pool, encerra a máquina e confere com o Colab. Se não confirmar, tenta de novo a cada minuto.
 - **Sem uso:** desliga sozinho (padrão 30 min), contando a última resposta do provedor no log do pool.
+- **Ligar sozinha (opcional, vem desativado):** com a máquina desligada, um pedido ao `pool-obliterado` ou a um modelo do Colab que ninguém conseguiu responder chama `/api/acordar`. O pool devolve 503 com o aviso de que está ligando; o cliente manda de novo depois. Não religa por 5 min após desligar à mão nem por 10 min após falhar.
 - **Contexto:** a conversa fica no cliente (jcode/OpenCode), que reenvia o histórico a cada pedido. O limite depende do modelo e da placa (100 mil tokens no Qwen4 35B) e vai para o campo `contexto` do pool.
 - **`jcode-colab`:** jcode sem as regras globais nem skills e com 6 ferramentas, para sobrar espaço (o normal gasta ~9 mil tokens só de instruções). Regras dele em `~/.jcode-colab/external/AGENTS.md`.
 

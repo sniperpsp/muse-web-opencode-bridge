@@ -107,6 +107,15 @@ p.sair(); p.ver_conta(True); assert p.conta["logado"] is False
 (d / "tok").touch(); (d / "lento").unlink(missing_ok=True); (d / "vm").touch(); (d / "new").unlink(); p.ligar(); ate(p, "ligado"); assert not (d / "new").exists(); p.desligar(esperar=True); (d / "tok").unlink()
 # máquina recém-criada que perde o primeiro pedido: reenvia sozinho
 (d / "tok").touch(); (d / "surda").touch(); p.ligar(); ate(p, "ligado"); assert not (d / "surda").exists(); p.desligar(esperar=True); (d / "tok").unlink()
+# ligar sozinha quando chega pergunta: só se ativado, uma vez só, e com pausa depois de desligar à mão ou falhar
+(d / "tok").touch(); p.ver_conta(True); assert p.acordar() == {"auto": False} and p.e["fase"] == "desligado"
+p.muda(auto=True, pausa=time.time() + 100); assert p.acordar()["fase"] == "pausa" and p.e["fase"] == "desligado"
+p.muda(pausa=0); (d / "lento").touch(); assert "Liguei" in p.acordar()["msg"] and "está ligando" in p.acordar()["msg"]; ate(p, "ligado"); (d / "lento").unlink()
+assert p.acordar() == {"auto": True, "fase": "ligado", "msg": ""} and m.Painel().e["auto"] is True; p.desligar(esperar=True)
+(d / "zerada").touch(); assert p.acordar()["fase"] == "erro" and p.e["fase"] == "desligado"; (d / "zerada").unlink()
+m.MINUTO = 60; (d / "quebra").touch(); p.acordar(); time.sleep(0.3); ate(p, "desligado"); assert p.acordar()["fase"] == "pausa" and "sem disco" in p.acordar()["msg"]
+(d / "quebra").unlink(); p.muda(auto=False, pausa=0); m.MINUTO = 0.02; (d / "tok").unlink()
+assert all(set(x["contexto"]) <= set(m.PLACAS) and x["familia"] for x in m.MODELOS.values()) and sum("T4" in x["contexto"] for x in m.MODELOS.values()) >= 5
 # soquete: só o dono abre, e responde
 sv = m.criar(p, m.Local()); threading.Thread(target=sv.serve_forever, daemon=True).start()
 assert stat.S_IMODE(m.SOQUETE.stat().st_mode) == 0o600

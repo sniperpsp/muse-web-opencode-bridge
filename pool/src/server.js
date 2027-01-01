@@ -98,7 +98,7 @@ export function createServer({ store, pool }) {
       res.end(); fim();
     } catch (e) {
       if (res.headersSent) { res.end(); return; }
-      json(res, 502, { error: { message: e.message, type: "pool_error", attempts: e.attempts || [] } });
+      json(res, e.status || 502, { error: { message: e.message, type: "pool_error", attempts: e.attempts || [] } });
     }
   }
 
@@ -145,6 +145,8 @@ export function createServer({ store, pool }) {
     rq.end(corpo);
   });
 
+  pool.acordar ??= async () => (await colab("POST", "/api/acordar", "{}")).j;
+
   async function admin(req, res, url) {
     const [, , ...seg] = url.pathname.split("/"); // /admin/<recurso>/<id>/<ação>
     const [rec, id, act] = seg, m = req.method, list = store.providers;
@@ -170,7 +172,7 @@ export function createServer({ store, pool }) {
       const p = await find();
       try { return json(res, 200, { models: await pool.fetchModels(p) }); } catch (e) { return json(res, 502, { error: { message: `Não consegui listar modelos: ${e.message}` } }); }
     }
-    if (rec === "colab" && (id ? m === "POST" && /^(entrar|codigo|sair|ligar|desligar|ocioso|escolher)$/.test(id) : m === "GET") && !act) {
+    if (rec === "colab" && (id ? m === "POST" && /^(entrar|codigo|sair|ligar|desligar|ocioso|escolher|auto)$/.test(id) : m === "GET") && !act) {
       const r = await colab(m, id ? `/api/${id}` : "/api", id ? JSON.stringify(await body(req, 1e4)) : "");
       return json(res, r.code, r.code < 400 ? r.j : { error: { message: r.j.erro } });
     }
@@ -204,7 +206,8 @@ export function createServer({ store, pool }) {
       if (url.pathname === "/v1/models" && req.method === "GET") {
         // Sem context_length o jcode supõe 200 mil, não compacta a tempo e trava no 400 da IA local.
         // Obliterada sem contexto informado: 32768, o que o painel do Colab usa. pool-obliterado usa o menor das ligadas, para a conversa caber em qualquer uma.
-        const ctx = (p) => p?.contexto || (p?.obliterado ? 32768 : 0), pares = pool.pairs(), obl = pares.filter((x) => x.p.obliterado).map((x) => ctx(x.p));
+        const ctx = (p) => p?.contexto || (p?.obliterado ? 32768 : 0), pares = pool.pairs(), ligadas = pares.filter((x) => x.p.obliterado).map((x) => x.p);
+        const obl = (ligadas.length ? ligadas : store.providers.filter((p) => p.obliterado)).map(ctx); // todas desligadas: vale o cadastro, senão o jcode supõe 200 mil
         const item = (id, n) => ({ id, object: "model", owned_by: "pool", ...(n && { context_length: n }) });
         return json(res, 200, { object: "list", data: [...AUTO.map((id) => item(id, id === "pool-obliterado" && obl.length && Math.min(...obl))), ...pares.map((x) => item(`${x.p.name}/${x.model}`, ctx(x.p)))] });
       }

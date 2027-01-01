@@ -31,10 +31,21 @@ PLACAS = {"T4": "T4 · 16 GB, a mais barata (~1,34 crédito/h)", "L4": "L4 · 24
 # Modelos do catálogo do Strata. contexto: {placa: tamanho máximo da conversa em tokens}; placa ausente = não serve nela.
 MODELOS = {
     # Medido na T4: 54 tokens/s, lê 800/s; cabe inteiro na placa.
-    "gsq-rco-iq2_s-abliterated": {"nome": "Qwen4 35B abliterado · rápido, usa ferramentas (jcode)", "familia": "qwen4-35b-a3b", "extra": "--set ple-io=mmap",
+    "gsq-rco-iq2_s-abliterated": {"nome": "Qwen4 35B sem censura · 54 tokens/s, usa ferramentas · baixa 36 GB (testado)", "familia": "qwen4-35b-a3b", "extra": "--set ple-io=mmap",
                                   "contexto": {"T4": 102400, "L4": 102400, "A100": 102400}},
+    # Os próximos cabem na T4 pelas contas do Strata, mas ainda não foram medidos nela.
+    "ad-uncensored-iq2_xxs": {"nome": "Qwen4 35B sem censura, mais compacto · baixa 24 GB", "familia": "qwen4-35b-a3b", "extra": "--set ple-io=mmap",
+                              "contexto": {"T4": 102400, "L4": 102400, "A100": 102400}},
+    "ukisai-gsq-rco-iq2_s": {"nome": "Qwen4 35B Swift, versão da UkisAI · baixa 36 GB", "familia": "qwen4-35b-a3b", "extra": "--set ple-io=mmap",
+                             "contexto": {"T4": 102400, "L4": 102400, "A100": 102400}},
+    "sq-10": {"nome": "Inkling 2 Mini · o menor, liga mais rápido · baixa 12 GB", "familia": "inkling-2-mini", "extra": "",
+              "contexto": {"T4": 65536, "L4": 65536, "A100": 65536}},
+    "gsq-rco-iq3_s": {"nome": "Inkling 2 Mini, mais qualidade · baixa 13 GB", "familia": "inkling-2-mini", "extra": "",
+                      "contexto": {"T4": 65536, "L4": 65536, "A100": 65536}},
+    "gsq-rco-chips-iq2_xs": {"nome": "Muse Glimmer 1.5 30B sem censura, compacto · lento na T4 · baixa 15 GB", "familia": "glimmer", "extra": "",
+                             "contexto": {"T4": 32768, "L4": 65536, "A100": 65536}},
     # Na T4 funciona, mas a 11 tokens/s e lendo devagar demais para o jcode.
-    "gsq-rco-chips-iq3_xxs": {"nome": "Muse Glimmer 1.5 30B abliterado · o mais inteligente, usa ferramentas", "familia": "glimmer", "extra": "",
+    "gsq-rco-chips-iq3_xxs": {"nome": "Muse Glimmer 1.5 30B sem censura · o mais inteligente, usa ferramentas", "familia": "glimmer", "extra": "",
                               "contexto": {"L4": 65536, "A100": 65536}},
 }
 MODELO = next(iter(MODELOS))  # padrão
@@ -92,7 +103,8 @@ class Painel:
     def __init__(self):
         self.trava = threading.RLock()
         # fase: desligado | ligando | ligado | desligando | falha_desligar
-        self.e = {"fase": "desligado", "desde": 0, "uso": 0, "url": "", "etapa": 0, "passo": "", "erro": "", "aviso": "", "ocioso": 30, "placa": "T4", "modelo": MODELO}
+        self.e = {"fase": "desligado", "desde": 0, "uso": 0, "url": "", "etapa": 0, "passo": "", "erro": "", "aviso": "", "ocioso": 30, "placa": "T4", "modelo": MODELO,
+                  "auto": False, "pausa": 0}  # auto: liga quando chega pergunta no pool; pausa: até quando não religar sozinha
         try:
             self.e.update(json.loads(ESTADO.read_text()))
         except (OSError, ValueError):
@@ -209,6 +221,24 @@ class Painel:
             escolha = (self.e["placa"], self.e["modelo"])
         threading.Thread(target=self._ligar, args=escolha, daemon=True).start()
 
+    def acordar(self):
+        """Chegou pergunta no pool e ninguém pôde responder: liga a máquina, se a pessoa deixou isso ativado."""
+        with self.trava:
+            if not self.e["auto"]:
+                return {"auto": False}
+            if self.e["fase"] == "desligado":
+                falta = self.e["pausa"] - time.time()
+                if falta > 0:
+                    return {"auto": True, "fase": "pausa", "msg": f"A máquina do Colab foi desligada há pouco ou falhou ao ligar. Volto a ligar sozinha em {int(falta // 60) + 1} min, ou clique em Ligar na página Colab. {self.e['erro']}".strip()}
+                try:
+                    self.ligar()
+                except Erro as x:
+                    return {"auto": True, "fase": "erro", "msg": f"Não consegui ligar a máquina do Colab: {x}"}
+                return {"auto": True, "fase": "ligando", "msg": "Liguei a máquina do Colab agora. Leva de 5 a 15 minutos. Mande a pergunta de novo quando ela estiver pronta."}
+            if self.e["fase"] == "ligando":
+                return {"auto": True, "fase": "ligando", "msg": f"A máquina do Colab está ligando há {int((time.time() - self.e['desde']) // 60)} min ({ETAPAS[self.e['etapa']]}). Mande a pergunta de novo daqui a pouco."}
+            return {"auto": True, "fase": self.e["fase"], "msg": ""}
+
     def _ligar(self, placa, modelo):
         m, chave, nome = MODELOS[modelo], secrets.token_urlsafe(24), ""
         ctx = m["contexto"][placa]
@@ -263,6 +293,7 @@ class Painel:
                     self.batida = time.time()
         except Exception as x:  # qualquer falha: não deixar máquina ligada gastando
             if self.e["fase"] == "ligando":
+                self.muda(pausa=time.time() + 10 * MINUTO)  # não fica gastando em tentativas seguidas
                 self.desligar(f"Não consegui ligar: {x}", esperar=True)
         finally:
             self.conta["em"] = 0
@@ -500,7 +531,14 @@ def criar(p, local):
                 elif self.path == "/api/ligar":
                     p.ligar()
                 elif self.path == "/api/desligar":
+                    p.muda(pausa=time.time() + 5 * MINUTO)  # foi a pessoa: um pedido atrasado não pode religar na hora
                     p.desligar()
+                elif self.path == "/api/acordar":
+                    r = p.acordar()
+                elif self.path == "/api/auto":
+                    if not isinstance(b.get("ligado"), bool):
+                        raise Erro("Pedido inválido.")
+                    p.muda(auto=b["ligado"], pausa=0)
                 elif self.path in ("/api/local/ligar", "/api/local/desligar"):
                     local.mudar(self.path.endswith("/ligar"))
                 elif self.path == "/api/escolher":

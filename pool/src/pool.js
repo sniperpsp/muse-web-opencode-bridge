@@ -37,6 +37,7 @@ export function semImagem(body, ve) {
     : { ...m, content: m.content.map((c) => (c?.type === "image_url" ? { type: "text", text: "[imagem]" } : c)) }) };
 }
 export const AUTO = ["pool-auto", "pool-visao", "pool-obliterado"];
+const COLAB = "Colab Abliterado"; // nome que colab/painel.py usa ao cadastrar a máquina
 export const STRATEGIES = ["ordem", "rodizio", "rapido"];
 const retryMs = (h) => { const n = Number(h); return Number.isFinite(n) && n > 0 ? Math.min(n * 1000, 600000) : 0; };
 
@@ -196,7 +197,17 @@ export class Pool {
     } finally { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); }
   }
   // Tenta em ordem. Se tudo estiver "descansando", força até 3 tentativas ignorando o descanso (só não força chave recusada).
+  // Máquina do Colab desligada e ninguém do grupo obliterado respondeu: pede para ela ligar e explica na resposta (ver acordar em colab/painel.py).
   async route(body, signal, who = {}) {
+    const ligados = this.pairs(), colab = this.store.providers.find((p) => p.name === COLAB), pedido = String(body.model || "");
+    const pediuColab = !colab?.enabled && (pedido.startsWith(`${COLAB}/`) || (!!colab?.models.includes(pedido) && !ligados.some((x) => x.model === pedido)));
+    const acorda = async () => { const r = await this.acordar?.().catch(() => null); if (r?.auto && r.msg) throw Object.assign(new Error(r.msg), { status: 503, attempts: [] }); };
+    if (pediuColab) await acorda(); // sem isto o pedido cairia nas APIs normais
+    const grupo = pedido === "pool-obliterado" || ligados.some((x) => x.p.obliterado && (pedido === x.model || pedido === `${x.p.name}/${x.model}`));
+    try { return await this.tentar(body, signal, who); }
+    catch (e) { if (grupo && !signal?.aborted) await acorda(); throw e; }
+  }
+  async tentar(body, signal, who = {}) {
     const order = this.order(body.model, body), attempts = [], ctx = { ...who, req: body.model || "" };
     if (!order.length && body.model === "pool-obliterado") throw Object.assign(new Error("Nenhuma API obliterada ligada. No painel, edite o provedor e marque “API obliterada”."), { attempts });
     // Afinidade: a mesma sessão volta para o provedor/modelo que respondeu por último (só fora do rodízio; no rodízio cada chamada alterna de conta).

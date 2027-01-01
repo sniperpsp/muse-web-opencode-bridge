@@ -342,6 +342,8 @@ function paginaColab() {
   const cod = h("input", { id: "codigo", placeholder: "Código que o Google mostrar", autocomplete: "off" });
   const oc = h("select", {}, [...new Set([10, 15, 30, 60, 120, m.ocioso])].sort((a, b) => a - b).map((v) => h("option", { value: v, selected: v === m.ocioso }, `${v} minutos`)));
   oc.addEventListener("change", () => { oc.blur(); mandaColab("ocioso", { minutos: Number(oc.value) }); });
+  const au = h("select", {}, [["sim", "Sim"], ["nao", "Não"]].map(([v, t]) => h("option", { value: v, selected: (v === "sim") === !!m.auto }, t)));
+  au.addEventListener("change", () => { au.blur(); mandaColab("auto", { ligado: au.value === "sim" }); });
   const mod = colab.modelos.find((x) => x.id === m.modelo), mil = (n) => `${Math.round(n / 1024)} mil`;
   const escolhe = (rotulo, itens, atual, envia) => {
     const s = h("select", { style: "max-width:100%" }, itens.map(([v, t]) => h("option", { value: v, selected: v === atual }, t)));
@@ -369,6 +371,8 @@ function paginaColab() {
         h("p", { class: "faint", style: "font-size:12px;margin-bottom:12px" }, `Conversa de até ${mil(mod.contexto[m.placa])} tokens.${off ? "" : " Para trocar, desligue a máquina."}`),
         h("div", { class: "row" }, botao),
         h("div", { class: "kv", style: "margin-top:12px" }, h("span", { class: "mut" }, "Desligar sozinha sem uso por"), oc),
+        h("label", { class: "kv" }, h("span", { class: "mut" }, "Ligar sozinha quando chegar pergunta"), au),
+        m.auto ? h("p", { class: "faint", style: "font-size:12px;margin-top:6px" }, "Vale para o pool-obliterado e para os modelos do Colab. A primeira pergunta recebe o aviso “está ligando”: mande de novo quando ficar pronta. Cada vez que liga, gasta créditos desta conta.") : null,
         h("p", { class: "faint", style: "font-size:12px;margin-top:10px" }, "Quem desliga é este computador. Antes de desligar ou suspender o PC, clique em Desligar.")),
       h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("key"), "Conta Google"),
         c.logado ? [h("div", { class: "kv" }, h("span", {}, c.email || "Conta conectada"), acao("Sair da conta", "sair"))]
