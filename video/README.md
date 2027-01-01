@@ -3,7 +3,7 @@
 Fotos ou prints → cenas e roteiro (Codex) → clipe de 10 s (Muse) → telas com zoom, narração, legenda e música (ffmpeg). A tela é a página **Vídeos** do painel do pool (http://127.0.0.1:4380/#videos).
 
 1. **Estilo:** cada cartão tem exemplo (`pool/public/exemplos/<id>.jpg`) e explicação (`EXPLICA`).
-2. **Imagens:** de 1 a 6, na ordem. Nos estilos de tela (`TELA`), cada print vira uma tela de verdade no vídeo, com zoom na parte que a fala cita, e nunca vai ao Muse, porque a IA embaralha os textos. Nos outros, são ângulos do produto para o Codex.
+2. **Imagens:** de 1 a 6, na ordem. Ctrl+V, arrastar ou escolher arquivos. Nos estilos de tela (`TELA`), cada print vira uma tela de verdade no vídeo, com zoom na parte que a fala cita, e nunca vai ao Muse, porque a IA embaralha os textos. Nos outros, são ângulos do produto para o Codex.
 3. **Criar cenas e roteiro** (3 a 5 min, limite do plano do ChatGPT): 3 cenas, quadro final e a narração, que dá para editar antes de gerar.
 4. **Gerar vídeo** (2 a 8 min): o Muse anima as cenas, a voz sai da Modal (`/mnt/e/skills/voz-thinkout`) e o ffmpeg monta. **Montar de novo** troca textos, voz ou música sem gerar outro clipe; a voz só é refeita se o texto ou a voz mudou.
 

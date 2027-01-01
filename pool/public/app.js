@@ -414,14 +414,19 @@ async function encolhe(f) {
 const campoVideo = (t, el) => h("label", { style: "display:block;margin-bottom:12px" }, h("span", { class: "mut", style: "display:block;margin-bottom:4px" }, t), el);
 const seletorVoz = (v) => { const s = h("select", { style: "max-width:100%" }, videos.vozes.map(([k, n]) => h("option", { value: k }, n))); s.value = v; return s; };
 const caixa = (txt, ligado) => { const c = h("input", { type: "checkbox" }); c.checked = ligado; return [c, h("label", { class: "row", style: "gap:8px;margin-bottom:12px" }, c, txt)]; };
+let colaVideo = null, coladas = []; // coladas: chegaram antes de a página carregar
+// recebe imagens coladas (Ctrl+V) ou arrastadas em qualquer lugar da página Vídeos
 function novoVideo() {
   let fotos = [], escolhido = "apresentacao_sistema";
   const entrada = h("input", { type: "file", multiple: true, accept: "image/jpeg,image/png,image/webp" }), lista = h("div", { class: "cenas" });
-  const mostra = () => lista.replaceChildren(...fotos.map((d, i) => h("figure", { class: "envio" }, h("img", { src: d, alt: `Imagem ${i + 1}` }), h("figcaption", {}, h("span", { class: "grow" }, `${i + 1}`),
+  const conta = h("b");
+  const mostra = () => { conta.textContent = fotos.length ? `${fotos.length} de ${videos.max_fotos} imagens.${fotos.length < videos.max_fotos ? " Pode juntar mais." : ""}` : "Nenhuma imagem ainda."; lista.replaceChildren(...fotos.map((d, i) => h("figure", { class: "envio" }, h("img", { src: d, alt: `Imagem ${i + 1}` }), h("figcaption", {}, h("span", { class: "grow" }, `${i + 1}`),
     i ? h("button", { title: "Trazer para antes", ariaLabel: `Trazer a imagem ${i + 1} para antes`, onclick: () => { [fotos[i - 1], fotos[i]] = [fotos[i], fotos[i - 1]]; mostra(); } }, "←") : null,
-    h("button", { title: "Tirar", ariaLabel: `Tirar a imagem ${i + 1}`, onclick: () => { fotos.splice(i, 1); mostra(); } }, "×")))));
+    h("button", { title: "Tirar", ariaLabel: `Tirar a imagem ${i + 1}`, onclick: () => { fotos.splice(i, 1); mostra(); } }, "×"))))); };
   const aviso = h("p", { class: "bad", role: "alert" });
-  const junta = async (arquivos) => {
+  let vez = Promise.resolve(); // um envio por vez, para manter a ordem e o limite
+  const junta = (arquivos) => (vez = vez.then(() => poe(arquivos)));
+  const poe = async (arquivos) => {
     aviso.textContent = "";
     for (const f of arquivos) {
       if (fotos.length >= videos.max_fotos) { aviso.textContent = `São até ${videos.max_fotos} imagens por vídeo. As outras ficaram de fora.`; break; }
@@ -430,6 +435,9 @@ function novoVideo() {
     mostra();
   };
   entrada.addEventListener("change", () => { junta([...entrada.files]); entrada.value = ""; });
+  colaVideo = async (arquivos) => { await junta(arquivos); form.scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+  const escolher = h("button", { onclick: () => entrada.click() }, "Escolher imagens"); entrada.hidden = true;
+  const area = h("div", { class: "solta" }, h("p", {}, "Cole com ", h("b", {}, "Ctrl+V"), ", arraste para cá ou"), escolher, entrada, conta);
   const nomeEscolhido = h("b"), oque = h("p", { class: "mut", style: "margin:4px 0 14px" }), voz = seletorVoz("simpatica"), [musica, campoMusica] = caixa("Música de fundo", true);
   const formato = h("select", { style: "max-width:100%" }, videos.formatos.map((f) => h("option", { value: f }, { "4:5": "4:5 (feed do Instagram)", "1:1": "1:1 (quadrado)", "9:16": "9:16 (Stories)", "16:9": "16:9 (deitado)" }[f])));
   const campoFormato = campoVideo("Formato da imagem", formato), campoVoz = campoVideo("Narração (com legenda)", voz);
@@ -450,10 +458,11 @@ function novoVideo() {
     botao.disabled = false;
   } });
   const form = h("div", { class: "card" }, h("h2", { style: "margin-top:0" }, ic("plus"), "2. Mande as imagens"), h("div", {}, "Estilo: ", nomeEscolhido), oque,
-    campoVideo(`Fotos do produto ou prints do sistema, na ordem em que devem aparecer (até ${videos.max_fotos})`, entrada), lista, aviso, campoVideo("O que você quer", pedido), campoVoz, campoMusica, campoFormato, botao,
+    h("p", { class: "mut", style: "margin-bottom:4px" }, `Fotos do produto ou prints do sistema, na ordem em que devem aparecer (até ${videos.max_fotos})`), area, lista, aviso, campoVideo("O que você quer", pedido), campoVoz, campoMusica, campoFormato, botao,
     h("p", { class: "faint", style: "font-size:12px;margin-top:10px" }, "Use prints com dados de exemplo, sem nome ou telefone de cliente. As cenas usam o limite do seu plano do Codex, o clipe sai pelo Muse e a narração usa o crédito da Modal."));
   const tudo = h("div", {}, h("div", { class: "card", style: "margin-bottom:14px" }, h("h2", { style: "margin-top:0" }, "1. Escolha o estilo"), h("h3", {}, "Vídeo"), grade(videos.estilos), h("h3", {}, "Só imagem"), grade(videos.imagens)), form);
-  escolhe(escolhido);
+  escolhe(escolhido); mostra();
+  if (coladas.length) junta(coladas.splice(0));
   return tudo;
 }
 let imagemAberta = {}; // trabalho -> número da imagem escolhida
@@ -543,6 +552,11 @@ function render() {
   $app.replaceChildren(h("div", { class: "shell" }, sidebar(), h("main", { class: "content" }, pages[view()]())));
 }
 
+const imagensDe = (d) => [...(d?.files || [])].filter((f) => f.type.startsWith("image/"));
+const recebeImagens = (a) => { if (colaVideo) colaVideo(a); else coladas.push(...a); };
+document.addEventListener("paste", (e) => { const a = imagensDe(e.clipboardData); if (a.length && key && view() === "videos") { e.preventDefault(); recebeImagens(a); } });
+document.addEventListener("dragover", (e) => { if (view() === "videos" && e.dataTransfer?.types.includes("Files")) e.preventDefault(); });
+document.addEventListener("drop", (e) => { if (view() !== "videos" || !e.dataTransfer?.files.length) return; e.preventDefault(); if (key) recebeImagens(imagensDe(e.dataTransfer)); });
 window.addEventListener("hashchange", () => { render(); if (view() === "colab") lerColab(); if (view() === "videos") lerVideos(); });
 setInterval(() => { if (key && view() === "videos" && !document.hidden) lerVideos(); }, 4000);
 setInterval(() => { if (key && view() === "colab" && !document.hidden) lerColab(); }, 4000);
